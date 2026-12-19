@@ -15,11 +15,18 @@ export interface McpToolResult {
   isError?: boolean
 }
 
+export interface McpToolAnnotations {
+  readOnlyHint: boolean
+  destructiveHint: boolean
+  idempotentHint?: boolean
+}
+
 export interface McpTool {
   name: string
   title: string
   description: string
   scope: McpScope
+  annotations: McpToolAnnotations
   inputSchema: Record<string, unknown>
   call: (args: unknown, context: McpContext) => Promise<McpToolResult>
 }
@@ -29,9 +36,12 @@ interface McpToolDefinition<T extends z.ZodType> {
   title: string
   description: string
   scope: McpScope
+  annotations?: McpToolAnnotations
   input: T
   run: (input: z.infer<T>, context: McpContext) => Promise<McpToolResult>
 }
+
+const READ_ONLY_ANNOTATIONS: McpToolAnnotations = { readOnlyHint: true, destructiveHint: false }
 
 const SERVER_ERRORS_PREFIX = 'serverErrors.'
 
@@ -65,8 +75,9 @@ const describeFailure = (error: unknown): string => {
 const toInputSchema = (input: z.ZodType): Record<string, unknown> =>
   Object.fromEntries(Object.entries(z.toJSONSchema(input, { io: 'input' })).filter(([key]) => key !== '$schema'))
 
-export const defineMcpTool = <T extends z.ZodType>({ input, run, ...tool }: McpToolDefinition<T>): McpTool => ({
+export const defineMcpTool = <T extends z.ZodType>({ input, run, annotations, ...tool }: McpToolDefinition<T>): McpTool => ({
   ...tool,
+  annotations: annotations ?? READ_ONLY_ANNOTATIONS,
   inputSchema: toInputSchema(input),
   call: async (args, context) => {
     const parsed = input.safeParse(args)

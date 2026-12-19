@@ -22,6 +22,7 @@ import {
 import type { McpScope } from '../../shared/schemas/mcp'
 import type { User } from '../../shared/types'
 import type { OAuthAuthorizationRequest } from '../../shared/types/mcp'
+import { expandMcpScopes, isMcpWriteScope, toggleMcpScope } from '../../shared/utils/mcp-scopes'
 import { ERROR_KEYS } from '../../shared/utils/shared/error-keys'
 import { createTestDatabase, type TestDatabase } from './helpers/test-database'
 
@@ -125,7 +126,7 @@ test('the metadata documents send Claude to the authorization server and its reg
   assert.deepEqual(buildProtectedResourceMetadata(ISSUER), {
     resource: MCP_URL,
     authorization_servers: [ISSUER],
-    scopes_supported: ['budget', 'todo', 'docs', 'loved'],
+    scopes_supported: ['budget', 'todo', 'docs', 'loved', 'loved_write'],
     bearer_methods_supported: ['header'],
     resource_name: 'dom.cash',
   })
@@ -134,7 +135,7 @@ test('the metadata documents send Claude to the authorization server and its reg
     authorization_endpoint: `${ISSUER}/oauth/authorize`,
     token_endpoint: `${ISSUER}/oauth/token`,
     registration_endpoint: `${ISSUER}/oauth/register`,
-    scopes_supported: ['budget', 'todo', 'docs', 'loved'],
+    scopes_supported: ['budget', 'todo', 'docs', 'loved', 'loved_write'],
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     token_endpoint_auth_methods_supported: ['none'],
@@ -209,8 +210,8 @@ test('registerOAuthClient removes the unused clients and their codes through ind
 
 test('parseRequestedScopes keeps the known scopes in a fixed order', () => {
   assert.deepEqual(parseRequestedScopes('docs budget offline_access'), ['budget', 'docs'])
-  assert.deepEqual(parseRequestedScopes(undefined), ['budget', 'todo', 'docs', 'loved'])
-  assert.deepEqual(parseRequestedScopes('offline_access'), ['budget', 'todo', 'docs', 'loved'])
+  assert.deepEqual(parseRequestedScopes(undefined), ['budget', 'todo', 'docs', 'loved', 'loved_write'])
+  assert.deepEqual(parseRequestedScopes('offline_access'), ['budget', 'todo', 'docs', 'loved', 'loved_write'])
 })
 
 test('describeAuthorizationRequest names the client, the host it returns to and the requested scopes', async () => {
@@ -259,6 +260,28 @@ test('an approval needs at least one requested scope', async () => {
     message: ERROR_KEYS.OAUTH_NO_SCOPES,
   })
   assert.equal(countRows(database, 'oauth_authorization_code'), 0)
+})
+
+test('toggleMcpScope ticks reading Loved together with changing it and unticks changing it together with reading', () => {
+  assert.deepEqual(toggleMcpScope(['budget'], 'loved_write', true), ['budget', 'loved', 'loved_write'])
+  assert.deepEqual(toggleMcpScope(['budget', 'loved', 'loved_write'], 'loved', false), ['budget'])
+  assert.deepEqual(toggleMcpScope(['budget', 'loved', 'loved_write'], 'loved_write', false), ['budget', 'loved'])
+  assert.deepEqual(toggleMcpScope(['loved'], 'docs', true), ['docs', 'loved'])
+  assert.deepEqual(expandMcpScopes(['loved_write', 'todo']), ['todo', 'loved', 'loved_write'])
+  assert.equal(isMcpWriteScope('loved_write'), true)
+  assert.equal(isMcpWriteScope('loved'), false)
+})
+
+test('an approval to change Loved grants reading it too', async () => {
+  const database = await createDatabaseWithUsers()
+  const clientId = await registerClient(database)
+  const request = toAuthorizationRequest(clientId, { scope: 'todo loved loved_write' })
+
+  const { redirectUrl } = await decideAuthorization(owner, { request, grantedScopes: ['todo', 'loved_write'], isApproved: true }, ISSUER, NOW, database.event)
+  const { status, body } = await exchangeCode(database, clientId, new URL(redirectUrl).searchParams.get('code') ?? '')
+
+  assert.equal(status, 200)
+  assert.equal(body.scope, 'todo loved loved_write')
 })
 
 test('the authorization code gives tokens for the granted scopes only once', async () => {

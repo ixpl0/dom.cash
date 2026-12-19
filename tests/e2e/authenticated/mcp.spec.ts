@@ -37,14 +37,14 @@ const registerClaude = async (request: APIRequestContext): Promise<string> => {
   return (await response.json()).client_id
 }
 
-const buildAuthorizeUrl = (clientId: string, verifier: string): string => `/oauth/authorize?${new URLSearchParams({
+const buildAuthorizeUrl = (clientId: string, verifier: string, scope = 'budget todo docs'): string => `/oauth/authorize?${new URLSearchParams({
   response_type: 'code',
   client_id: clientId,
   redirect_uri: CALLBACK,
   code_challenge: createChallenge(verifier),
   code_challenge_method: 'S256',
   state: STATE,
-  scope: 'budget todo docs',
+  scope,
   resource: MCP_URL,
 }).toString()}`
 
@@ -138,6 +138,51 @@ test.describe('Claude access', () => {
     await acceptConfirmModal(page)
     await expect(modal.getByTestId('mcp-empty-state')).toBeVisible()
     expect((await callMcp(request, refreshedTokens.access_token, 'ping')).status()).toBe(401)
+  })
+
+  test('changing Loved is allowed only when ticked, comes with reading it and lets Claude save a thing', async ({ page, request }) => {
+    const clientId = await registerClaude(request)
+    const verifier = createVerifier()
+    await catchClaudeCallback(page)
+    await page.goto(buildAuthorizeUrl(clientId, verifier, 'loved loved_write'))
+    await waitForHydration(page)
+
+    const readScope = page.getByTestId('oauth-scope-loved')
+    const writeScope = page.getByTestId('oauth-scope-loved_write')
+    const accessNote = page.getByTestId('oauth-access-note')
+    await expect(readScope).toBeChecked()
+    await expect(writeScope).not.toBeChecked()
+    const readOnlyNote = await accessNote.textContent()
+
+    await readScope.uncheck()
+    await writeScope.check()
+    await expect(readScope).toBeChecked()
+    await expect(accessNote).not.toHaveText(readOnlyNote ?? '')
+    await readScope.uncheck()
+    await expect(writeScope).not.toBeChecked()
+    await expect(accessNote).toHaveText(readOnlyNote ?? '')
+    await writeScope.check()
+    await page.getByTestId('oauth-allow-btn').click()
+    const code = (await waitForCallback(page)).searchParams.get('code') ?? ''
+
+    const tokenResponse = await request.post('/oauth/token', {
+      form: { grant_type: 'authorization_code', code, redirect_uri: CALLBACK, client_id: clientId, code_verifier: verifier, resource: MCP_URL },
+    })
+    expect(tokenResponse.status()).toBe(200)
+    const tokens = await tokenResponse.json() as TokenResponse
+    expect(tokens.scope).toBe('loved loved_write')
+
+    const addResponse = await callMcp(request, tokens.access_token, 'tools/call', {
+      name: 'add_loved_item',
+      arguments: { title: 'Pollock with garlic', url: 'example.com/fish', tags: ['#Recipe'] },
+    })
+    const { result } = await addResponse.json() as { result: { content: Array<{ text: string }>, isError?: boolean } }
+    expect(result.isError).toBeUndefined()
+    expect(JSON.parse(result.content[0]?.text ?? '')).toMatchObject({ title: 'Pollock with garlic', url: 'https://example.com/fish', tags: ['recipe'] })
+
+    const lovedResponse = await request.get('/api/loved')
+    const { items } = await lovedResponse.json() as { items: Array<{ title: string }> }
+    expect(items.map(({ title }) => title)).toEqual(['Pollock with garlic'])
   })
 
   test('a denied request sends Claude an error and no code', async ({ page, request }) => {

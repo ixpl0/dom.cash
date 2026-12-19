@@ -1,8 +1,12 @@
 import { z } from 'zod'
 
-export const MCP_SCOPES = ['budget', 'todo', 'docs', 'loved'] as const
+export const MCP_SCOPES = ['budget', 'todo', 'docs', 'loved', 'loved_write'] as const
 
 export const mcpScopeSchema = z.enum(MCP_SCOPES)
+
+export const MCP_WRITE_SCOPES: Readonly<Partial<Record<McpScope, McpScope>>> = {
+  loved_write: 'loved',
+}
 
 export const oauthAuthorizationRequestSchema = z.object({
   response_type: z.literal('code'),

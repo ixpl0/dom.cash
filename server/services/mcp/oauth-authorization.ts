@@ -9,6 +9,7 @@ import { hashToken } from '~~/server/utils/crypto'
 import { MCP_SCOPES, type McpScope } from '~~/shared/schemas/mcp'
 import type { User } from '~~/shared/types'
 import type { OAuthAuthorizationDetails, OAuthAuthorizationRequest, OAuthDecisionPayload, OAuthDecisionResult } from '~~/shared/types/mcp'
+import { expandMcpScopes } from '~~/shared/utils/mcp-scopes'
 import { ERROR_KEYS } from '~~/shared/utils/shared/error-keys'
 
 export const AUTHORIZATION_CODE_LIFETIME_MS = 10 * 60 * 1000
@@ -79,7 +80,7 @@ export const decideAuthorization = async (
     return { redirectUrl: buildRedirectUrl(request.redirect_uri, { error: 'access_denied', state: request.state }) }
   }
 
-  const approvedScopes = scopes.filter(scope => grantedScopes.includes(scope))
+  const approvedScopes = expandMcpScopes(scopes.filter(scope => grantedScopes.includes(scope)))
 
   if (approvedScopes.length === 0) {
     throw createError({

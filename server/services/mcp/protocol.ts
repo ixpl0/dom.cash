@@ -10,12 +10,15 @@ const LATEST_PROTOCOL_VERSION = '2025-11-25'
 
 const SERVER_INFO = { name: 'dom-cash', title: 'dom.cash', version: '1.0.0' }
 
-const SCOPE_TOPICS: Readonly<Record<McpScope, string>> = {
+const SCOPE_TOPICS: Readonly<Record<McpScope, string | null>> = {
   budget: 'the budget (account balances, incomes, expenses, plans)',
   todo: 'tasks',
   docs: 'documents',
   loved: 'things the user loved and saved (products, recipes and more)',
+  loved_write: null,
 }
+
+const LOVED_CHANGES_NOTE = 'Loved things can also be added, changed, deleted and shared; everything else is read-only.'
 
 const JSON_RPC_ERRORS = {
   invalidRequest: -32600,
@@ -89,15 +92,22 @@ const negotiateProtocolVersion = (requestedVersion: unknown): string =>
     ? requestedVersion
     : LATEST_PROTOCOL_VERSION
 
-const describeInstructions = (scopes: readonly McpScope[]): string =>
-  `Read-only access to the user's data in dom.cash, a personal finance app: ${scopes.map(scope => SCOPE_TOPICS[scope]).join(', ')}.`
+const describeInstructions = (scopes: readonly McpScope[]): string => {
+  const topics = scopes.flatMap(scope => SCOPE_TOPICS[scope] ?? []).join(', ')
 
-const describeTool = ({ name, title, description, inputSchema }: McpTool) => ({
+  const data = `the user's data in dom.cash, a personal finance app: ${topics}.`
+
+  return scopes.includes('loved_write')
+    ? `Access to ${data} ${LOVED_CHANGES_NOTE}`
+    : `Read-only access to ${data}`
+}
+
+const describeTool = ({ name, title, description, inputSchema, annotations }: McpTool) => ({
   name,
   title,
   description,
   inputSchema,
-  annotations: { readOnlyHint: true, destructiveHint: false },
+  annotations,
 })
 
 const callTool = async (id: RequestId, params: McpRequest['params'], context: McpContext): Promise<JsonRpcResponse> => {

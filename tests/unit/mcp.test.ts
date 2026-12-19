@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { useDatabase } from '../../server/db'
-import { budgetShare, currency, docDocument, docFolder, docFolderShare, entry, lovedItem, lovedItemShare, month, plan, todo, todoShare, user } from '../../server/db/schema'
+import { budgetShare, currency, docDocument, docFolder, docFolderShare, entry, lovedItem, lovedItemShare, lovedShare, month, plan, todo, todoShare, user } from '../../server/db/schema'
 import { handleMcpMessage, type McpReply } from '../../server/services/mcp/protocol'
 import { describeRecurrence } from '../../server/services/mcp/todo-tools'
 import type { McpContext } from '../../server/services/mcp/tool-definition'
@@ -17,7 +17,7 @@ interface ToolCallResult {
 interface ListedTool {
   name: string
   inputSchema: Record<string, unknown>
-  annotations: { readOnlyHint: boolean, destructiveHint: boolean }
+  annotations: { readOnlyHint: boolean, destructiveHint: boolean, idempotentHint?: boolean }
 }
 
 const NOW = new Date('2026-08-15T12:00:00Z')
@@ -57,17 +57,23 @@ const readResult = (reply: McpReply): unknown => {
 const sendRequest = async (database: TestDatabase, method: string, params?: Record<string, unknown>, scopes: McpScope[] = ALL_SCOPES) =>
   handleMcpMessage({ jsonrpc: '2.0', id: 7, method, ...(params ? { params } : {}) }, createContext(database, owner, scopes))
 
-const callTool = async (database: TestDatabase, viewer: User, name: string, args: Record<string, unknown> = {}) => {
+const callTool = async (database: TestDatabase, viewer: User, name: string, args: Record<string, unknown> = {}, scopes: McpScope[] = ALL_SCOPES) => {
   const reply = await handleMcpMessage(
     { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
-    createContext(database, viewer),
+    createContext(database, viewer, scopes),
   )
   const result = readResult(reply) as ToolCallResult
   return { isError: result.isError ?? false, text: result.content[0]?.text ?? '' }
 }
 
-const readToolData = async (database: TestDatabase, viewer: User, name: string, args: Record<string, unknown> = {}): Promise<unknown> => {
-  const { isError, text } = await callTool(database, viewer, name, args)
+const readToolData = async (
+  database: TestDatabase,
+  viewer: User,
+  name: string,
+  args: Record<string, unknown> = {},
+  scopes: McpScope[] = ALL_SCOPES,
+): Promise<unknown> => {
+  const { isError, text } = await callTool(database, viewer, name, args, scopes)
   assert.equal(isError, false, text)
   return JSON.parse(text)
 }
@@ -121,22 +127,60 @@ test('ping answers and an unknown method gets the method not found error', async
   })
 })
 
-test('tools/list shows only the read-only tools of the token scopes', async () => {
+test('tools/list shows the tools of the token scopes, read-only ones apart from the ones that change Loved', async () => {
   const database = await createDatabaseWithUsers()
   const listTools = async (scopes: McpScope[]): Promise<ListedTool[]> =>
     (readResult(await sendRequest(database, 'tools/list', undefined, scopes)) as { tools: ListedTool[] }).tools
+  const readOnly = { readOnlyHint: true, destructiveHint: false }
+  const changing = { readOnlyHint: false, destructiveHint: true, idempotentHint: true }
 
   const allTools = await listTools(ALL_SCOPES)
 
-  assert.deepEqual(allTools.map(({ name }) => name), ['get_budget_summary', 'get_budget_month', 'list_tasks', 'list_doc_folders', 'search_documents', 'list_loved_items'])
+  assert.deepEqual(allTools.map(({ name }) => name), [
+    'get_budget_summary',
+    'get_budget_month',
+    'list_tasks',
+    'list_doc_folders',
+    'search_documents',
+    'list_loved_items',
+    'list_loved_contacts',
+    'add_loved_item',
+    'update_loved_item',
+    'delete_loved_item',
+    'share_all_loved',
+  ])
   assert.deepEqual((await listTools(['todo'])).map(({ name }) => name), ['list_tasks'])
   assert.deepEqual((await listTools(['docs'])).map(({ name }) => name), ['list_doc_folders', 'search_documents'])
   assert.deepEqual((await listTools(['loved'])).map(({ name }) => name), ['list_loved_items'])
-  allTools.forEach(({ name, inputSchema, annotations }) => {
+  assert.deepEqual(Object.fromEntries(allTools.map(({ name, annotations }) => [name, annotations])), {
+    get_budget_summary: readOnly,
+    get_budget_month: readOnly,
+    list_tasks: readOnly,
+    list_doc_folders: readOnly,
+    search_documents: readOnly,
+    list_loved_items: readOnly,
+    list_loved_contacts: readOnly,
+    add_loved_item: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    update_loved_item: changing,
+    delete_loved_item: changing,
+    share_all_loved: changing,
+  })
+  allTools.forEach(({ name, inputSchema }) => {
     assert.equal(inputSchema.type, 'object', name)
     assert.equal('$schema' in inputSchema, false, name)
-    assert.deepEqual(annotations, { readOnlyHint: true, destructiveHint: false }, name)
   })
+})
+
+test('initialize says that a token which may change Loved changes nothing else', async () => {
+  const database = await createDatabaseWithUsers()
+
+  const reply = await sendRequest(database, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }, ['todo', 'loved', 'loved_write'])
+
+  assert.equal(
+    (readResult(reply) as { instructions: string }).instructions,
+    'Access to the user\'s data in dom.cash, a personal finance app: tasks, things the user loved and saved (products, recipes and more). '
+    + 'Loved things can also be added, changed, deleted and shared; everything else is read-only.',
+  )
 })
 
 test('tools/call refuses a tool outside the token scopes', async () => {
@@ -478,7 +522,7 @@ const createLovedItems = async (): Promise<TestDatabase> => {
 test('list_loved_items gives the visible things newest first with the tags in use', async () => {
   const database = await createLovedItems()
 
-  assert.deepEqual(await readToolData(database, owner, 'list_loved_items'), {
+  assert.deepEqual(await readToolData(database, owner, 'list_loved_items', {}, ['loved']), {
     count: 3,
     tags: { итальянское: 2, вино: 1, рецепт: 1, техника: 1 },
     items: [
@@ -487,7 +531,7 @@ test('list_loved_items gives the visible things newest first with the tags in us
       { title: 'Пицца «Маргарита»', note: 'Тесто на ночь, моцарелла', tags: ['рецепт', 'итальянское'], savedOn: '2026-08-15' },
     ],
   })
-  assert.deepEqual(await readToolData(database, friend, 'list_loved_items'), {
+  assert.deepEqual(await readToolData(database, friend, 'list_loved_items', {}, ['loved']), {
     count: 1,
     tags: { вино: 1, итальянское: 1 },
     items: [{ title: 'Chianti Classico', tags: ['вино', 'итальянское'], savedOn: '2026-08-15', sharedWith: [owner.username] }],
@@ -505,4 +549,138 @@ test('list_loved_items filters by tag and by every word of the query', async () 
   assert.deepEqual(await readTitles({ query: 'вин итал' }), ['Chianti Classico'])
   assert.deepEqual(await readTitles({ tag: 'рецепт', query: 'secret' }), [])
   assert.deepEqual(await readTitles({ tag: 'нет такой' }), [])
+})
+
+const connectOwnerWith = async (database: TestDatabase, people: readonly User[]): Promise<void> => {
+  await useDatabase(database.event).insert(budgetShare).values(people.map(person => ({
+    id: `budget-share-${person.id}`,
+    ownerId: person.id,
+    sharedWithId: owner.id,
+    access: 'read' as const,
+    createdAt: NOW,
+  })))
+}
+
+const readLovedTitles = async (database: TestDatabase, viewer: User): Promise<string[]> =>
+  ((await readToolData(database, viewer, 'list_loved_items')) as { items: Array<{ title: string }> }).items.map(({ title }) => title)
+
+test('list_loved_items gives the ids only to a token that may change Loved, and names who sees all of it', async () => {
+  const database = await createLovedItems()
+  await useDatabase(database.event).insert(lovedShare).values({ id: 'all', ownerId: owner.id, sharedWithId: friend.id, createdAt: NOW })
+  const readTechnics = async (scopes: McpScope[]) =>
+    (await readToolData(database, owner, 'list_loved_items', { tag: 'техника' }, scopes)) as { sharedAllWith: string[], items: Array<{ id?: string }> }
+
+  const changing = await readTechnics(['loved', 'loved_write'])
+  const reading = await readTechnics(['loved'])
+
+  assert.deepEqual(changing.items.map(({ id }) => id), ['headphones'])
+  assert.deepEqual(reading.items.map(({ id }) => id), [undefined])
+  assert.deepEqual(changing.sharedAllWith, [friend.username])
+  assert.deepEqual(reading.sharedAllWith, [friend.username])
+})
+
+test('the tools that change Loved need the permission to change it', async () => {
+  const database = await createLovedItems()
+
+  assert.deepEqual(await sendRequest(database, 'tools/call', { name: 'add_loved_item', arguments: { title: 'Минтай' } }, ['loved']), {
+    status: 200,
+    body: { jsonrpc: '2.0', id: 7, error: { code: -32602, message: 'Unknown tool: add_loved_item' } },
+  })
+})
+
+test('list_loved_contacts names the connections in order', async () => {
+  const database = await createLovedItems()
+  await connectOwnerWith(database, [stranger, friend])
+
+  assert.deepEqual(await readToolData(database, owner, 'list_loved_contacts'), { contacts: [friend.username, stranger.username] })
+})
+
+test('add_loved_item saves a thing with a full link and clean tags and shares it with a connection', async (context) => {
+  pinClock(context)
+  const database = await createLovedItems()
+  await connectOwnerWith(database, [friend])
+
+  const saved = (await readToolData(database, owner, 'add_loved_item', {
+    title: 'Минтай с чесноком',
+    url: 'example.com/fish',
+    note: 'Пожарить или запечь',
+    tags: ['#Рецепт', 'рыба'],
+    shareWith: ['FRIEND@example.com'],
+  })) as { id: string }
+
+  assert.deepEqual(saved, {
+    id: saved.id,
+    title: 'Минтай с чесноком',
+    url: 'https://example.com/fish',
+    note: 'Пожарить или запечь',
+    tags: ['рецепт', 'рыба'],
+    savedOn: '2026-08-15',
+    sharedWith: [friend.username],
+  })
+  assert.deepEqual(await readLovedTitles(database, friend), ['Chianti Classico', 'Минтай с чесноком'])
+})
+
+test('add_loved_item refuses a link that is not http and a person who is not a connection', async () => {
+  const database = await createLovedItems()
+  await connectOwnerWith(database, [friend])
+
+  const link = await callTool(database, owner, 'add_loved_item', { title: 'Файл', url: 'ftp://example.com/file' })
+
+  assert.equal(link.isError, true)
+  assert.match(link.text, /^Invalid arguments: url: /)
+  assert.deepEqual(await callTool(database, owner, 'add_loved_item', { title: 'Чужой', shareWith: [stranger.username, friend.username] }), {
+    isError: true,
+    text: `Not among the people the user can share with: ${stranger.username}. list_loved_contacts names them.`,
+  })
+  assert.deepEqual(await readLovedTitles(database, owner), ['Chianti Classico', 'Sony WH-1000XM5', 'Пицца «Маргарита»'])
+})
+
+test('update_loved_item changes only the given fields, and only the owner changes who sees the thing', async () => {
+  const database = await createLovedItems()
+  await connectOwnerWith(database, [friend])
+
+  assert.deepEqual(await readToolData(database, owner, 'update_loved_item', { id: 'headphones', url: null, tags: ['Наушники'], shareWith: [friend.username] }), {
+    id: 'headphones',
+    title: 'Sony WH-1000XM5',
+    tags: ['наушники'],
+    savedOn: '2026-08-15',
+    sharedWith: [friend.username],
+  })
+  assert.deepEqual(await readToolData(database, owner, 'update_loved_item', { id: 'wine', note: 'К пасте' }), {
+    id: 'wine',
+    title: 'Chianti Classico',
+    note: 'К пасте',
+    tags: ['вино', 'итальянское'],
+    savedOn: '2026-08-15',
+    owner: friend.username,
+  })
+  assert.deepEqual(await callTool(database, owner, 'update_loved_item', { id: 'wine', shareWith: [] }), { isError: true, text: 'cannot_modify_share_as_non_owner' })
+  assert.deepEqual(await callTool(database, owner, 'update_loved_item', { id: 'pizza', shareWith: [stranger.username] }), {
+    isError: true,
+    text: `Not among the people the user can share with: ${stranger.username}. list_loved_contacts names them.`,
+  })
+  assert.deepEqual(await callTool(database, stranger, 'update_loved_item', { id: 'pizza', title: 'Моя пицца' }), { isError: true, text: 'insufficient_permissions_update' })
+  assert.deepEqual(await callTool(database, owner, 'update_loved_item', { id: 'pizza' }), { isError: true, text: 'Nothing to change: give a field to change besides the id' })
+})
+
+test('delete_loved_item deletes a thing for everyone who sees it', async () => {
+  const database = await createLovedItems()
+
+  assert.deepEqual(await readToolData(database, owner, 'delete_loved_item', { id: 'wine' }), { deleted: true })
+  assert.deepEqual(await callTool(database, owner, 'delete_loved_item', { id: 'wine' }), { isError: true, text: 'loved_item_not_found' })
+  assert.deepEqual(await readLovedTitles(database, friend), [])
+})
+
+test('share_all_loved shares all of Loved with a connection and an empty list stops it', async () => {
+  const database = await createLovedItems()
+  await connectOwnerWith(database, [friend])
+
+  assert.deepEqual(await readToolData(database, owner, 'share_all_loved', { shareWith: [friend.username.toUpperCase()] }), { sharedAllWith: [friend.username] })
+  assert.deepEqual(await readLovedTitles(database, friend), ['Chianti Classico', 'Sony WH-1000XM5', 'Пицца «Маргарита»'])
+  assert.deepEqual(await callTool(database, owner, 'share_all_loved', { shareWith: [stranger.username] }), {
+    isError: true,
+    text: `Not among the people the user can share with: ${stranger.username}. list_loved_contacts names them.`,
+  })
+  assert.deepEqual(await readToolData(database, owner, 'share_all_loved', { shareWith: [] }), { sharedAllWith: [] })
+  assert.deepEqual(await readLovedTitles(database, friend), ['Chianti Classico'])
 })

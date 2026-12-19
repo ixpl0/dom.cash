@@ -15,27 +15,34 @@
           <p class="break-all text-sm text-base-content/70">
             {{ t('oauth.signedInAs', { username: user?.username ?? '' }) }}
           </p>
-          <div class="space-y-2">
+          <div
+            v-for="group in scopeGroups"
+            :key="group.key"
+            class="space-y-2"
+          >
             <p class="font-medium">
-              {{ t('oauth.scopesLabel') }}
+              {{ group.label }}
             </p>
             <label
-              v-for="scope in details.scopes"
+              v-for="scope in group.scopes"
               :key="scope"
               class="flex cursor-pointer items-center gap-2"
             >
               <input
-                v-model="grantedScopes"
                 type="checkbox"
-                :value="scope"
+                :checked="grantedScopes.includes(scope)"
                 class="checkbox checkbox-sm"
                 :data-testid="`oauth-scope-${scope}`"
+                @change="toggleScope(scope, $event)"
               >
-              <span>{{ t(`mcp.scopes.${scope}`) }}</span>
+              <span>{{ getScopeLabel(scope) }}</span>
             </label>
           </div>
-          <p class="text-sm text-base-content/70">
-            {{ t('oauth.readOnly') }}
+          <p
+            class="text-sm text-base-content/70"
+            data-testid="oauth-access-note"
+          >
+            {{ hasWriteScope ? t('oauth.canChangeLoved') : t('oauth.readOnly') }}
           </p>
           <p
             class="text-sm text-base-content/70"
@@ -83,6 +90,7 @@
 <script setup lang="ts">
 import { oauthAuthorizationRequestSchema, type McpScope } from '~~/shared/schemas/mcp'
 import type { OAuthAuthorizationDetails, OAuthDecisionResult } from '~~/shared/types/mcp'
+import { isMcpWriteScope, toggleMcpScope } from '~~/shared/utils/mcp-scopes'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -101,9 +109,28 @@ const { data: details, error: loadError } = await useFetch<OAuthAuthorizationDet
 const grantedScopes = ref<McpScope[]>([])
 const isSending = ref(false)
 
+const hasWriteScope = computed((): boolean => grantedScopes.value.some(isMcpWriteScope))
+
+const scopeGroups = computed(() => {
+  const scopes = details.value?.scopes ?? []
+
+  return [
+    { key: 'read', label: t('oauth.scopesLabel'), scopes: scopes.filter(scope => !isMcpWriteScope(scope)) },
+    { key: 'write', label: t('oauth.writeScopesLabel'), scopes: scopes.filter(scope => isMcpWriteScope(scope)) },
+  ].filter(group => group.scopes.length > 0)
+})
+
+const getScopeLabel = (scope: McpScope): string =>
+  isMcpWriteScope(scope) ? t(`oauth.writeScopes.${scope}`) : t(`mcp.scopes.${scope}`)
+
 const errorMessage = computed((): string => loadError.value
   ? formatError(loadError.value, t('oauth.loadError'))
   : t('serverErrors.oauth_invalid_request'))
+
+const toggleScope = (scope: McpScope, event: Event): void => {
+  const isChecked = event.target instanceof HTMLInputElement && event.target.checked
+  grantedScopes.value = toggleMcpScope(grantedScopes.value, scope, isChecked)
+}
 
 const decide = async (isApproved: boolean): Promise<void> => {
   if (!authorizationRequest || isSending.value) {
@@ -126,6 +153,6 @@ const decide = async (isApproved: boolean): Promise<void> => {
 }
 
 watch(details, (loadedDetails) => {
-  grantedScopes.value = loadedDetails ? [...loadedDetails.scopes] : []
+  grantedScopes.value = loadedDetails ? loadedDetails.scopes.filter(scope => !isMcpWriteScope(scope)) : []
 }, { immediate: true })
 </script>

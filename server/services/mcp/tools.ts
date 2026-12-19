@@ -1,6 +1,13 @@
 import { getBudgetMonthTool, getBudgetSummaryTool } from '~~/server/services/mcp/budget-tools'
 import { listDocFoldersTool, searchDocumentsTool } from '~~/server/services/mcp/docs-tools'
-import { listLovedItemsTool } from '~~/server/services/mcp/loved-tools'
+import {
+  addLovedItemTool,
+  deleteLovedItemTool,
+  listLovedContactsTool,
+  listLovedItemsTool,
+  shareAllLovedTool,
+  updateLovedItemTool,
+} from '~~/server/services/mcp/loved-tools'
 import { listTasksTool } from '~~/server/services/mcp/todo-tools'
 import type { McpTool } from '~~/server/services/mcp/tool-definition'
 import type { McpScope } from '~~/shared/schemas/mcp'
@@ -12,6 +19,11 @@ const MCP_TOOLS: readonly McpTool[] = [
   listDocFoldersTool,
   searchDocumentsTool,
   listLovedItemsTool,
+  listLovedContactsTool,
+  addLovedItemTool,
+  updateLovedItemTool,
+  deleteLovedItemTool,
+  shareAllLovedTool,
 ]
 
 export const listMcpTools = (scopes: readonly McpScope[]): McpTool[] =>

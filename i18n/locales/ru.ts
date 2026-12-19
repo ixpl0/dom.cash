@@ -955,7 +955,7 @@ export default {
 
   mcp: {
     title: 'Доступ для Claude',
-    description: 'Добавьте dom.cash в Claude как коннектор: Claude будет читать ваш бюджет, задачи, документы и Любимое в чатах, в Claude Code и на телефоне.',
+    description: 'Добавьте dom.cash в Claude как коннектор: Claude будет читать ваш бюджет, задачи, документы и Любимое, а если разрешите — и менять Любимое. Работает в чатах, в Claude Code и на телефоне.',
     steps: {
       open: 'В Claude откройте Customize → Connectors и выберите «Add custom connector».',
       paste: 'Вставьте этот адрес:',
@@ -970,6 +970,7 @@ export default {
       todo: 'Задачи',
       docs: 'Доки',
       loved: 'Любимое',
+      loved_write: 'Изменение Любимого',
     },
     connectionsTitle: 'Подключено',
     empty: 'Пока ничего не подключено',
@@ -987,7 +988,12 @@ export default {
     title: '{client} просит доступ к dom.cash',
     signedInAs: 'Вы вошли как {username}',
     scopesLabel: 'Разрешить читать:',
+    writeScopesLabel: 'Разрешить менять:',
+    writeScopes: {
+      loved_write: 'Любимое: добавлять, править, удалять и делиться',
+    },
     readOnly: 'Только чтение: Claude ничего не сможет изменить в dom.cash.',
+    canChangeLoved: 'Claude сможет добавлять, править и удалять записи в Любимом и делиться ими. Остальное — только чтение.',
     returnTo: 'После этого вы вернётесь на {host}',
     allow: 'Разрешить',
     deny: 'Отклонить',
