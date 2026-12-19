@@ -27,6 +27,12 @@ export type NotificationType
     | 'docs_document_updated'
     | 'docs_document_deleted'
     | 'docs_images_changed'
+    | 'loved_created'
+    | 'loved_updated'
+    | 'loved_deleted'
+    | 'loved_unshared'
+    | 'loved_section_shared'
+    | 'loved_section_unshared'
 
 export type MonthKey
   = | 'january'
@@ -73,6 +79,7 @@ export interface NotificationParams {
   isCompleted?: boolean
   folderName?: string
   documentTitle?: string
+  lovedTitle?: string
 }
 
 export interface NotificationPayload {

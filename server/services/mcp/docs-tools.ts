@@ -5,7 +5,7 @@ import { docDocument, docFolder } from '~~/server/db/schema'
 import { isFolderVisibleTo } from '~~/server/services/docs/access'
 import { listFolders } from '~~/server/services/docs/folders'
 import { defineMcpTool, toolResult, type McpContext } from '~~/server/services/mcp/tool-definition'
-import { matchesAllWords, toSearchWords } from '~~/server/services/mcp/text-search'
+import { matchesAllWords, toSearchWords } from '~~/shared/utils/shared/text-search'
 import type { DocField } from '~~/shared/types/docs'
 
 const MAX_DOCUMENTS = 20

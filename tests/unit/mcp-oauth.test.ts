@@ -125,7 +125,7 @@ test('the metadata documents send Claude to the authorization server and its reg
   assert.deepEqual(buildProtectedResourceMetadata(ISSUER), {
     resource: MCP_URL,
     authorization_servers: [ISSUER],
-    scopes_supported: ['budget', 'todo', 'docs'],
+    scopes_supported: ['budget', 'todo', 'docs', 'loved'],
     bearer_methods_supported: ['header'],
     resource_name: 'dom.cash',
   })
@@ -134,7 +134,7 @@ test('the metadata documents send Claude to the authorization server and its reg
     authorization_endpoint: `${ISSUER}/oauth/authorize`,
     token_endpoint: `${ISSUER}/oauth/token`,
     registration_endpoint: `${ISSUER}/oauth/register`,
-    scopes_supported: ['budget', 'todo', 'docs'],
+    scopes_supported: ['budget', 'todo', 'docs', 'loved'],
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     token_endpoint_auth_methods_supported: ['none'],
@@ -209,8 +209,8 @@ test('registerOAuthClient removes the unused clients and their codes through ind
 
 test('parseRequestedScopes keeps the known scopes in a fixed order', () => {
   assert.deepEqual(parseRequestedScopes('docs budget offline_access'), ['budget', 'docs'])
-  assert.deepEqual(parseRequestedScopes(undefined), ['budget', 'todo', 'docs'])
-  assert.deepEqual(parseRequestedScopes('offline_access'), ['budget', 'todo', 'docs'])
+  assert.deepEqual(parseRequestedScopes(undefined), ['budget', 'todo', 'docs', 'loved'])
+  assert.deepEqual(parseRequestedScopes('offline_access'), ['budget', 'todo', 'docs', 'loved'])
 })
 
 test('describeAuthorizationRequest names the client, the host it returns to and the requested scopes', async () => {

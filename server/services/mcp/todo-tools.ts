@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { defineMcpTool, toolResult } from '~~/server/services/mcp/tool-definition'
-import { matchesAllWords, toSearchWords } from '~~/server/services/mcp/text-search'
+import { matchesAllWords, toSearchWords } from '~~/shared/utils/shared/text-search'
 import { listTodos } from '~~/server/services/todo'
 import type { RecurrencePattern } from '~~/shared/types/recurrence'
 import type { TodoListItem } from '~~/shared/types/todo'

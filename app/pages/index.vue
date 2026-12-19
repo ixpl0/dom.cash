@@ -62,6 +62,17 @@
                 />
                 {{ t('home.goToDocs') }}
               </NuxtLink>
+              <NuxtLink
+                to="/loved"
+                class="btn btn-outline btn-lg gap-2"
+                data-testid="go-to-loved-btn"
+              >
+                <Icon
+                  name="heroicons:heart"
+                  size="24"
+                />
+                {{ t('home.goToLoved') }}
+              </NuxtLink>
             </template>
 
             <template v-else>

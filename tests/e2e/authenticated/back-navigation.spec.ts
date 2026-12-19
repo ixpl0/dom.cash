@@ -171,4 +171,37 @@ test.describe('Browser back button', () => {
       await expect(page).toHaveURL(/\/todo/)
     })
   })
+
+  test.describe('Loved page', () => {
+    test.beforeEach(async ({ page }) => {
+      await page.goto('/loved')
+      await waitForHydration(page)
+    })
+
+    test('should ask before discarding a typed thing on back', async ({ page }) => {
+      await page.getByTestId('loved-add-button').click()
+
+      const modal = page.getByTestId('loved-modal')
+      const titleInput = modal.getByTestId('loved-modal-title-input')
+      await titleInput.fill('Unsaved pizza')
+
+      await pressBrowserBack(page)
+      await acceptConfirmModal(page)
+
+      await expect(modal).not.toBeVisible()
+      await expect(page).toHaveURL(/\/loved/)
+    })
+
+    test('should close the untouched modal on back', async ({ page }) => {
+      await page.getByTestId('loved-add-button').click()
+
+      const modal = page.getByTestId('loved-modal')
+      await expect(modal).toBeVisible()
+
+      await pressBrowserBack(page)
+
+      await expect(modal).not.toBeVisible()
+      await expect(page).toHaveURL(/\/loved/)
+    })
+  })
 })

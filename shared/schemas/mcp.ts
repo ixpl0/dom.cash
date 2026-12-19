@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-export const MCP_SCOPES = ['budget', 'todo', 'docs'] as const
+export const MCP_SCOPES = ['budget', 'todo', 'docs', 'loved'] as const
 
 export const mcpScopeSchema = z.enum(MCP_SCOPES)
 

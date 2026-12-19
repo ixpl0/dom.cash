@@ -56,6 +56,17 @@
           />
           {{ t('header.docs') }}
         </NuxtLink>
+        <NuxtLink
+          to="/loved"
+          class="btn btn-outline btn-sm"
+          data-testid="loved-btn"
+        >
+          <Icon
+            name="heroicons:heart"
+            size="16"
+          />
+          {{ t('header.loved') }}
+        </NuxtLink>
       </template>
 
       <UiLanguagePicker class="hidden xl:flex" />
@@ -230,6 +241,18 @@
                   size="16"
                 />
                 {{ t('header.docs') }}
+              </NuxtLink>
+            </li>
+            <li>
+              <NuxtLink
+                to="/loved"
+                data-testid="mobile-loved-btn"
+              >
+                <Icon
+                  name="heroicons:heart"
+                  size="16"
+                />
+                {{ t('header.loved') }}
               </NuxtLink>
             </li>
             <li v-if="user?.isAdmin">

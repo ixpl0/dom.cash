@@ -27,6 +27,12 @@ test.describe('Authenticated Header', () => {
     await expect(todoButton).toBeVisible()
   })
 
+  test('should open the loved page from the header', async ({ page }) => {
+    await page.getByTestId('loved-btn').click()
+    await page.waitForURL('/loved')
+    await expect(page.getByTestId('loved-page')).toBeVisible()
+  })
+
   test('should show language and theme pickers in main header on xl screens', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 })
     await waitForHydration(page)

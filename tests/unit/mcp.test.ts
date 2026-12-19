@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { useDatabase } from '../../server/db'
-import { budgetShare, currency, docDocument, docFolder, docFolderShare, entry, month, plan, todo, todoShare, user } from '../../server/db/schema'
+import { budgetShare, currency, docDocument, docFolder, docFolderShare, entry, lovedItem, lovedItemShare, month, plan, todo, todoShare, user } from '../../server/db/schema'
 import { handleMcpMessage, type McpReply } from '../../server/services/mcp/protocol'
 import { describeRecurrence } from '../../server/services/mcp/todo-tools'
 import type { McpContext } from '../../server/services/mcp/tool-definition'
@@ -128,9 +128,10 @@ test('tools/list shows only the read-only tools of the token scopes', async () =
 
   const allTools = await listTools(ALL_SCOPES)
 
-  assert.deepEqual(allTools.map(({ name }) => name), ['get_budget_summary', 'get_budget_month', 'list_tasks', 'list_doc_folders', 'search_documents'])
+  assert.deepEqual(allTools.map(({ name }) => name), ['get_budget_summary', 'get_budget_month', 'list_tasks', 'list_doc_folders', 'search_documents', 'list_loved_items'])
   assert.deepEqual((await listTools(['todo'])).map(({ name }) => name), ['list_tasks'])
   assert.deepEqual((await listTools(['docs'])).map(({ name }) => name), ['list_doc_folders', 'search_documents'])
+  assert.deepEqual((await listTools(['loved'])).map(({ name }) => name), ['list_loved_items'])
   allTools.forEach(({ name, inputSchema, annotations }) => {
     assert.equal(inputSchema.type, 'object', name)
     assert.equal('$schema' in inputSchema, false, name)
@@ -442,4 +443,66 @@ test('search_documents gives the visible documents that contain every word with 
     count: 1,
     documents: [{ folder: 'Машина', title: 'СТС', fields: ['VIN: XTA123'] }],
   })
+})
+
+interface LovedRowDetails {
+  url?: string
+  note?: string
+  tags?: string[]
+}
+
+const createLovedItems = async (): Promise<TestDatabase> => {
+  const database = await createDatabaseWithUsers()
+  const db = useDatabase(database.event)
+  const createdAt = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000)
+  const toLovedRow = (id: string, userId: string, title: string, minutes: number, { url, note, tags }: LovedRowDetails = {}) => ({
+    id,
+    userId,
+    title,
+    url: url ?? null,
+    note: note ?? '',
+    tags: tags ?? [],
+    createdAt: createdAt(minutes),
+    updatedAt: createdAt(minutes),
+  })
+  await db.insert(lovedItem).values([
+    toLovedRow('pizza', owner.id, 'Пицца «Маргарита»', 1, { note: 'Тесто на ночь, моцарелла', tags: ['рецепт', 'итальянское'] }),
+    toLovedRow('headphones', owner.id, 'Sony WH-1000XM5', 2, { url: 'https://www.ozon.ru/product/1', tags: ['техника'] }),
+    toLovedRow('wine', friend.id, 'Chianti Classico', 3, { tags: ['вино', 'итальянское'] }),
+    toLovedRow('hidden', stranger.id, 'Secret', 4, { tags: ['рецепт'] }),
+  ])
+  await db.insert(lovedItemShare).values({ id: 'wine-share', itemId: 'wine', sharedWithId: owner.id, createdAt: createdAt(3) })
+  return database
+}
+
+test('list_loved_items gives the visible things newest first with the tags in use', async () => {
+  const database = await createLovedItems()
+
+  assert.deepEqual(await readToolData(database, owner, 'list_loved_items'), {
+    count: 3,
+    tags: { итальянское: 2, вино: 1, рецепт: 1, техника: 1 },
+    items: [
+      { title: 'Chianti Classico', tags: ['вино', 'итальянское'], savedOn: '2026-08-15', owner: friend.username },
+      { title: 'Sony WH-1000XM5', url: 'https://www.ozon.ru/product/1', tags: ['техника'], savedOn: '2026-08-15' },
+      { title: 'Пицца «Маргарита»', note: 'Тесто на ночь, моцарелла', tags: ['рецепт', 'итальянское'], savedOn: '2026-08-15' },
+    ],
+  })
+  assert.deepEqual(await readToolData(database, friend, 'list_loved_items'), {
+    count: 1,
+    tags: { вино: 1, итальянское: 1 },
+    items: [{ title: 'Chianti Classico', tags: ['вино', 'итальянское'], savedOn: '2026-08-15', sharedWith: [owner.username] }],
+  })
+})
+
+test('list_loved_items filters by tag and by every word of the query', async () => {
+  const database = await createLovedItems()
+  const readTitles = async (args: Record<string, unknown>): Promise<string[]> =>
+    ((await readToolData(database, owner, 'list_loved_items', args)) as { items: Array<{ title: string }> }).items.map(({ title }) => title)
+
+  assert.deepEqual(await readTitles({ tag: '#Итальянское' }), ['Chianti Classico', 'Пицца «Маргарита»'])
+  assert.deepEqual(await readTitles({ query: 'моцарел' }), ['Пицца «Маргарита»'])
+  assert.deepEqual(await readTitles({ query: 'OZON' }), ['Sony WH-1000XM5'])
+  assert.deepEqual(await readTitles({ query: 'вин итал' }), ['Chianti Classico'])
+  assert.deepEqual(await readTitles({ tag: 'рецепт', query: 'secret' }), [])
+  assert.deepEqual(await readTitles({ tag: 'нет такой' }), [])
 })

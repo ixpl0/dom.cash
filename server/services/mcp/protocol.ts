@@ -14,6 +14,7 @@ const SCOPE_TOPICS: Readonly<Record<McpScope, string>> = {
   budget: 'the budget (account balances, incomes, expenses, plans)',
   todo: 'tasks',
   docs: 'documents',
+  loved: 'things the user loved and saved (products, recipes and more)',
 }
 
 const JSON_RPC_ERRORS = {

@@ -400,6 +400,54 @@ export const docImage = sqliteTable(
 
 export type DocImageRow = typeof docImage.$inferSelect
 
+export const lovedItem = sqliteTable(
+  'loved_item',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    url: text('url'),
+    note: text('note').notNull(),
+    tags: text('tags', { mode: 'json' }).$type<string[]>().notNull(),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+    updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
+  },
+  t => [
+    index('idx_loved_item_user').on(t.userId),
+    check('ck_loved_item_tags_is_array', sql`${t.tags} GLOB '[[]*]'`),
+  ],
+)
+
+export type LovedItemRow = typeof lovedItem.$inferSelect
+
+export const lovedItemShare = sqliteTable(
+  'loved_item_share',
+  {
+    id: text('id').primaryKey(),
+    itemId: text('item_id').notNull().references(() => lovedItem.id, { onDelete: 'cascade' }),
+    sharedWithId: text('shared_with_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+  },
+  t => [
+    unique('uq_loved_item_shared_with').on(t.itemId, t.sharedWithId),
+    index('idx_loved_item_share_user').on(t.sharedWithId),
+  ],
+)
+
+export const lovedShare = sqliteTable(
+  'loved_share',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+    sharedWithId: text('shared_with_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+  },
+  t => [
+    unique('uq_loved_share_owner_shared_with').on(t.ownerId, t.sharedWithId),
+    index('idx_loved_share_shared_with').on(t.sharedWithId),
+  ],
+)
+
 export const appSettings = sqliteTable(
   'app_settings',
   {

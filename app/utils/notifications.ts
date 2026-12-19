@@ -6,6 +6,7 @@ export interface StaleStores {
   budget: boolean
   todo: boolean
   docs: boolean
+  loved: boolean
 }
 
 const RECONNECT_DELAYS_MS = [1000, 5000, 15000, 30000, 60000]
@@ -27,6 +28,7 @@ export const getStaleStores = (notification: NotificationEvent, shownBudgetOwner
   budget: notification.type.startsWith('budget_') && notification.budgetOwnerId === shownBudgetOwnerId,
   todo: notification.type.startsWith('todo_') || notification.type.startsWith('budget_share_'),
   docs: notification.type.startsWith('docs_') || notification.type.startsWith('budget_share_'),
+  loved: notification.type.startsWith('loved_') || notification.type.startsWith('budget_share_'),
 })
 
 export const isSilentNotification = ({ type }: NotificationEvent): boolean => SILENT_NOTIFICATION_TYPES.has(type)
@@ -50,6 +52,7 @@ export const formatNotificationMessage = ({ type, params }: NotificationEvent, t
       : {}),
     ...(params.folderName !== undefined ? { folderName: params.folderName } : {}),
     ...(params.documentTitle !== undefined ? { documentTitle: params.documentTitle.trim() || t('docs.document.untitled') } : {}),
+    ...(params.lovedTitle !== undefined ? { lovedTitle: params.lovedTitle } : {}),
   }
 
   return t(`notifications.${type}`, translatedParams)

@@ -1,6 +1,6 @@
 import { eq, inArray, or } from 'drizzle-orm'
 import { useDatabase } from '~~/server/db'
-import { budgetShare, docFolder, docFolderShare, entry, month, oauthAuthorizationCode, oauthGrant, plan, pushSubscription, todo, todoDigestSettings, todoShare, user as userTable } from '~~/server/db/schema'
+import { budgetShare, docFolder, docFolderShare, entry, lovedItem, lovedItemShare, lovedShare, month, oauthAuthorizationCode, oauthGrant, plan, pushSubscription, todo, todoDigestSettings, todoShare, user as userTable } from '~~/server/db/schema'
 import { deleteFolderFiles, listOwnedFolderIds } from '~~/server/services/docs/folders'
 import { requireAuth } from '~~/server/utils/session'
 import { secureLog } from '~~/server/utils/secure-logger'
@@ -20,6 +20,7 @@ export default defineEventHandler(async (event) => {
   const userMonthIds = db.select({ id: month.id }).from(month).where(eq(month.userId, user.id))
   const userTodoIds = db.select({ id: todo.id }).from(todo).where(eq(todo.userId, user.id))
   const userFolderIds = db.select({ id: docFolder.id }).from(docFolder).where(eq(docFolder.userId, user.id))
+  const userLovedItemIds = db.select({ id: lovedItem.id }).from(lovedItem).where(eq(lovedItem.userId, user.id))
 
   try {
     const folderIds = await listOwnedFolderIds(user.id, event)
@@ -30,6 +31,9 @@ export default defineEventHandler(async (event) => {
       db.delete(todo).where(eq(todo.userId, user.id)),
       db.delete(docFolderShare).where(or(eq(docFolderShare.sharedWithId, user.id), inArray(docFolderShare.folderId, userFolderIds))),
       db.delete(docFolder).where(eq(docFolder.userId, user.id)),
+      db.delete(lovedItemShare).where(or(eq(lovedItemShare.sharedWithId, user.id), inArray(lovedItemShare.itemId, userLovedItemIds))),
+      db.delete(lovedItem).where(eq(lovedItem.userId, user.id)),
+      db.delete(lovedShare).where(or(eq(lovedShare.ownerId, user.id), eq(lovedShare.sharedWithId, user.id))),
       db.delete(entry).where(inArray(entry.monthId, userMonthIds)),
       db.delete(month).where(eq(month.userId, user.id)),
       db.delete(plan).where(eq(plan.userId, user.id)),

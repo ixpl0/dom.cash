@@ -28,6 +28,11 @@ test.describe('Mobile layout', () => {
     await page.getByTestId('mobile-docs-btn').click()
     await page.waitForURL('/docs')
     await expect(page.getByTestId('docs-page')).toBeVisible()
+
+    await page.getByTestId('mobile-menu-btn').click()
+    await page.getByTestId('mobile-loved-btn').click()
+    await page.waitForURL('/loved')
+    await expect(page.getByTestId('loved-page')).toBeVisible()
   })
 
   test('opens the Claude access window from the mobile menu and closes it with back', async ({ page }) => {

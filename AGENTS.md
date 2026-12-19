@@ -93,28 +93,28 @@
 ## Project Structure
 
 * `app/` — Nuxt application
-  * `pages/` — Pages: index (landing), auth, budget, metrics, todo, docs, oauth/authorize (the consent page for Claude)
-  * `components/` — Vue components organized by feature (budget/, todo/, docs/, ui/, etc.)
+  * `pages/` — Pages: index (landing), auth, budget, metrics, todo, docs, loved, oauth/authorize (the consent page for Claude)
+  * `components/` — Vue components organized by feature (budget/, todo/, docs/, loved/, ui/, etc.)
   * `composables/` — Composables organized by feature (auth/, budget/, docs/, shared/)
   * `layouts/` — Nuxt layouts (default.vue)
   * `middleware/` — Client middleware (auth.global.ts)
   * `plugins/` — Nuxt plugins (auth, favicon, animate-on-scroll, back-handlers, live-data, service-worker)
-  * `stores/` — Pinia stores organized by feature (budget/, todo/, docs/, preferences)
+  * `stores/` — Pinia stores organized by feature (budget/, todo/, docs/, loved/, preferences)
   * `types/` — App-specific type definitions
   * `utils/` — Client-side utilities
 * `server/` — Nitro server
-  * `api/` — API routes (auth/, budget/, todo/, docs/, notifications/, user/, admin/, test/ — the test routes exist only in development; `mcp.ts` is the MCP endpoint)
+  * `api/` — API routes (auth/, budget/, todo/, docs/, loved/, notifications/, user/, admin/, test/ — the test routes exist only in development; `mcp.ts` is the MCP endpoint)
   * `db/` — Database schema (`schema.ts`) and index
   * `routes/` — Routes outside `/api/`: the OAuth metadata in `.well-known/` and `/oauth/register`, `/oauth/token`
-  * `services/` — Business logic services (auth/, budget/, docs/, mcp/, connections, notifications, push, todo, todo-digest)
+  * `services/` — Business logic services (auth/, budget/, docs/, mcp/, connections, loved, notifications, push, todo, todo-digest)
   * `middleware/` — Server middleware (content-validation, impersonation-guard, origin-guard)
   * `types/` — Server-specific type definitions (Cloudflare D1)
   * `utils/` — Server-side utilities
 * `migrations/` — Wrangler D1 SQL migration files
 * `shared/` — Shared between client and server (isomorphic code)
-  * `schemas/` — Zod validation schemas (auth, budget, common, docs, export-import, mcp, push, recurrence, todo)
-  * `types/` — TypeScript types (budget, todo, docs, i18n, mcp, push, recurrence, export-import)
-  * `utils/` — Shared utilities (budget calculations, recurrence, currencies, dates, error keys)
+  * `schemas/` — Zod validation schemas (auth, budget, common, docs, export-import, loved, mcp, push, recurrence, todo)
+  * `types/` — TypeScript types (budget, todo, docs, i18n, loved, mcp, push, recurrence, export-import)
+  * `utils/` — Shared utilities (budget calculations, recurrence, currencies, dates, error keys, text search)
 * `tests/unit/` — Unit tests (`*.test.ts`, Node test runner)
 * `tests/e2e/` — Playwright E2E tests
   * `public/` — Tests for public pages
@@ -141,7 +141,7 @@
   * `useBudgetColumnsSync` aligns the columns of months and year headers: it reads the width of `.column-content` in every cell and never resets the cell itself, so that element must keep its own width whatever the cell's width is (`w-fit`, text that does not wrap).
 * **Budget Sharing**: Share budgets with other users (read/write access)
   * A reader sees every month and opens its entry lists in view mode, without adding, editing or deleting. Plans are shown to them in planning mode but stay read-only: the plan buttons are disabled, and `PUT`/`DELETE /api/budget/plans` require write access. `UiMonth` takes `canOpenEntries` apart from `isReadOnly`: the landing demo turns both off, so nothing opens there.
-* **Connections**: people who shared their budget with a user (`server/services/connections.ts`). Tasks and doc folders can be shared only with connections. A participant who stops being a connection stays until the owner removes them (`resolveSharedUsers`).
+* **Connections**: people who shared their budget with a user (`server/services/connections.ts`). Tasks, doc folders and loved things can be shared only with connections. A participant who stops being a connection stays until the owner removes them (`resolveSharedUsers`).
 * **Todo**: Task management with planned dates, recurrence patterns, sharing between users
   * A task is overdue when it is open and planned for today or earlier (`isTodoOverdue`, `shared/utils/todo.ts`). Today comes from `useToday()`, which stays empty during server rendering and hydration like `useCurrentMonth()`, so nothing is overdue until the browser knows its local date. The header count comes from the loaded list, or from `/api/todo/overdue-count` with the browser's local date, so server rendering never waits for tasks.
   * The checkbox sends the wanted state (`PUT /api/todo/:id/completion`), never a toggle, together with the planned date it shows (`YYYY-MM-DD` or `null`). The server completes the task or moves a recurring one to its next date only while the stored date matches (a conditional `UPDATE`), so a repeated request or a tick from a stale list changes nothing and gets the current task back to show. A click while the request runs is ignored.
@@ -155,7 +155,13 @@
   * Recognition (`server/services/docs/recognizer.ts`): the previews go to the Anthropic Files API one at a time, to keep the memory of the request small (they expire in an hour and are deleted after the answer), `claude-haiku-5-5` returns the fields as structured output, the value people copy and cannot remember first (the holder's name comes after the number: people know their names). The effort is chosen in the interface for now (`DocsRecognitionEffortSelect` next to the recognize button and in the upload modals, see `FOLLOWUPS.md`): `low` by default, remembered in the `user-preferences` cookie (`usePreferencesStore`), the docs store sends it with every recognition. `mergeRecognizedFields` (`shared/utils/docs.ts`) keeps every field the user already has and adds only new ones; mode `replace` replaces them. Without `ANTHROPIC_API_KEY` recognition is off, except in test mode, where a fake recognizer answers.
   * Uploads and recognition run in the docs store (`uploadImages`, `recognizeDocument`), so they go on after the modal closes; the page shows their progress. A folder reload that started before a local change is dropped and marks the store stale. Photos cannot be added in edit mode, because recognition would change the fields under the draft.
   * Limits are in `shared/schemas/docs.ts`. Recognition has no rate limit yet (decision of 28 September 2026, see `FOLLOWUPS.md`).
-* **Claude access (MCP)**: a read-only MCP server at `/api/mcp` (`server/api/mcp.ts`, `server/services/mcp/`), so Claude can answer questions about the user's budget, tasks and documents.
+* **Loved**: one list of things the user loved and does not want to forget (a product, a recipe, a place), sorted by tags (`loved_item`, `server/services/loved.ts`). A thing has a title, an optional link, a note and up to 10 tags; limits are in `shared/schemas/loved.ts`.
+  * Access works like tasks, per thing: the owner shares it with connections, a participant can change and delete it, only the owner changes the participants.
+  * The owner can also share all of Loved (`loved_share`, the button next to the title, `PUT /api/loved/shares`): those people see every thing of the owner, new ones too, with the rights of a participant, and hear about every change. Losing a thing's own share does not hide it from someone who sees all of Loved, so they get `loved_updated`, not `loved_unshared`. The share button counts only these people; the cards show the participants of each thing.
+  * Tags are stored normalized (`normalizeLovedTag`, `shared/utils/loved.ts`: lowercase, without a leading `#`, single spaces), so «Рецепт» and «#рецепт» are one tag. The page filters by one tag and searches every word in the title, the note, the link and the tags (`filterLovedItems` with `matchesAllWords` from `shared/utils/shared/text-search.ts`, which the MCP tools use too).
+  * A link typed without a scheme gets `https://` (`normalizeLovedUrl`); only `http` and `https` links are accepted (`lovedUrlSchema`), so a `javascript:` link never reaches an `href`.
+  * `UiTagInput` adds a tag on Enter or a comma and offers the tags in use, narrowed by the typed text. The modal adds the typed tag when it saves (`commitDraft`), not on blur: the full list of suggestions that blur would bring back moves the Save button from under the pointer before the click lands.
+* **Claude access (MCP)**: a read-only MCP server at `/api/mcp` (`server/api/mcp.ts`, `server/services/mcp/`), so Claude can answer questions about the user's budget, tasks, documents and loved things.
   * Streamable HTTP without sessions or SSE: one JSON-RPC message per POST, answered with JSON by `handleMcpMessage` (`protocol.ts`); notifications get 202, GET answers 405, no dependency on the MCP SDK.
   * Claude connects as a custom connector (Customize → Connectors → Add custom connector with the URL `https://<host>/api/mcp`, which the header modal `McpConnectionsModal` shows), so one connection serves the chats, Claude Code and the phone. dom.cash is its own OAuth 2.1 authorization server, built to Claude's requirements (https://claude.com/docs/connectors/building/authentication):
     * `/api/mcp` answers a request without a valid token with 401 and `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/api/mcp"`; the session cookie is never accepted there. The protected resource metadata (RFC 9728, `resource` equals the MCP URL exactly) and the authorization server metadata (RFC 8414) live in `server/routes/.well-known/` and are built by `oauth-metadata.ts` from the request origin, so every environment describes itself.
@@ -164,9 +170,10 @@
     * `POST /oauth/token` (form-urlencoded, `oauth-tokens.ts`) exchanges a code after checking the client, the redirect URI and the PKCE verifier, creates an `oauth_grant` (the connection the modal lists) and issues an access token (`dcat_…`, one hour) and a refresh token (`dcrt_…`, 90 days). A refresh token works once: the response that consumes it carries the next one, an older access token lives until it expires. Errors follow RFC 6749 (`invalid_grant`, `invalid_request`, `unsupported_grant_type`, `invalid_target`), not `ERROR_KEYS`.
     * Every token is stored as its SHA-256 hash (`hashToken`, `server/utils/crypto.ts`). The grant keeps the granted scopes and the last use, written at most once an hour. Disconnecting in the modal deletes the grant with its tokens; a password reset deletes every grant and every authorization code not yet exchanged of the user together with the sessions (`replaceUserPassword`, `server/services/auth/users.ts`), so OAuth access granted from a stolen session ends with the reset. Shares that such a session created stay until the owner removes them.
     * `origin-guard` skips `/api/mcp`, `/oauth/register` and `/oauth/token`: they read no cookies, so a cross-site request gains nothing, and Claude's servers may send an `Origin`.
-  * Tools (`budget-tools.ts`, `todo-tools.ts`, `docs-tools.ts`) call the same services and access checks as the API, and `tools/list` shows only the tools of the granted scopes, each with `readOnlyHint: true` and `destructiveHint: false`. Define a tool with `defineMcpTool`: its zod input becomes the JSON Schema; wrong arguments and service errors return a tool result with `isError`, which the model reads, not a JSON-RPC error.
+  * Tools (`budget-tools.ts`, `todo-tools.ts`, `docs-tools.ts`, `loved-tools.ts`) call the same services and access checks as the API, and `tools/list` shows only the tools of the granted scopes, each with `readOnlyHint: true` and `destructiveHint: false`. Define a tool with `defineMcpTool`: its zod input becomes the JSON Schema; wrong arguments and service errors return a tool result with `isError`, which the model reads, not a JSON-RPC error.
   * Months in tool arguments and answers are calendar `YYYY-MM` (September is `09`), unlike `createMonthKey`. Totals come from `computeMonthData` and `computeExpectedBalances` like in the budget store, rounded to the currency precision; a reader of a shared budget gets the plans too, as in the interface.
   * Every field of an answer costs the model context: leave out empty values and ids the model cannot use.
+  * A grant keeps the scopes it was given, refreshes included: a scope added later (`loved`) reaches an existing connection only after the user connects Claude again.
   * The table `mcp_token` of the first version (personal tokens) is no longer read; dropping it waits for a decision (see `FOLLOWUPS.md`).
 * **Metrics**: Analytics dashboard with charts
 * **Auth**: Email/password and Google OAuth, sliding sessions (90 days, refresh every 24h)

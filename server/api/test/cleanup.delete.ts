@@ -1,6 +1,6 @@
 import { inArray, or, sql } from 'drizzle-orm'
 import { useDatabase } from '~~/server/db'
-import { appSettings, budgetShare, docFolder, docFolderShare, emailVerificationCode, entry, month, oauthAuthorizationCode, oauthGrant, plan, pushSubscription, session, todo, todoDigestSettings, todoShare, user } from '~~/server/db/schema'
+import { appSettings, budgetShare, docFolder, docFolderShare, emailVerificationCode, entry, lovedItem, lovedItemShare, lovedShare, month, oauthAuthorizationCode, oauthGrant, plan, pushSubscription, session, todo, todoDigestSettings, todoShare, user } from '~~/server/db/schema'
 import { deleteFolderFiles } from '~~/server/services/docs/folders'
 import { secureLog } from '~~/server/utils/secure-logger'
 import { isTestMode } from '~~/server/utils/test-mode'
@@ -21,6 +21,7 @@ export default defineEventHandler(async (event) => {
   const testMonthIds = db.select({ id: month.id }).from(month).where(inArray(month.userId, testUserIds))
   const testTodoIds = db.select({ id: todo.id }).from(todo).where(inArray(todo.userId, testUserIds))
   const testFolderIds = db.select({ id: docFolder.id }).from(docFolder).where(inArray(docFolder.userId, testUserIds))
+  const testLovedItemIds = db.select({ id: lovedItem.id }).from(lovedItem).where(inArray(lovedItem.userId, testUserIds))
 
   try {
     const folderIds = (await db.select({ id: docFolder.id }).from(docFolder).where(inArray(docFolder.userId, testUserIds)))
@@ -34,6 +35,9 @@ export default defineEventHandler(async (event) => {
       db.delete(plan).where(inArray(plan.userId, testUserIds)),
       db.delete(todoShare).where(or(inArray(todoShare.todoId, testTodoIds), inArray(todoShare.sharedWithId, testUserIds))),
       db.delete(todo).where(inArray(todo.userId, testUserIds)),
+      db.delete(lovedItemShare).where(or(inArray(lovedItemShare.itemId, testLovedItemIds), inArray(lovedItemShare.sharedWithId, testUserIds))),
+      db.delete(lovedItem).where(inArray(lovedItem.userId, testUserIds)),
+      db.delete(lovedShare).where(or(inArray(lovedShare.ownerId, testUserIds), inArray(lovedShare.sharedWithId, testUserIds))),
       db.delete(budgetShare).where(or(inArray(budgetShare.ownerId, testUserIds), inArray(budgetShare.sharedWithId, testUserIds))),
       db.delete(pushSubscription).where(inArray(pushSubscription.userId, testUserIds)),
       db.delete(todoDigestSettings).where(inArray(todoDigestSettings.userId, testUserIds)),
