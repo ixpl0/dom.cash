@@ -1,5 +1,9 @@
 <template>
-  <div class="min-h-screen bg-base-100">
+  <HomeSections v-if="isAuthenticated" />
+  <div
+    v-else
+    class="min-h-screen bg-base-100"
+  >
     <section class="hero min-h-[60vh]">
       <div class="hero-content text-center py-16">
         <div class="max-w-2xl animate-fade-in">
@@ -28,78 +32,29 @@
           </p>
 
           <div class="flex flex-col sm:flex-row gap-4 justify-center">
-            <template v-if="isAuthenticated">
-              <NuxtLink
-                to="/budget"
-                class="btn btn-primary btn-lg gap-2 shadow-lg hover:shadow-xl transition-shadow"
-                data-testid="go-to-budget-btn"
-              >
-                <Icon
-                  name="heroicons:rocket-launch"
-                  size="24"
-                />
-                {{ t('home.goToBudget') }}
-              </NuxtLink>
-              <NuxtLink
-                to="/todo"
-                class="btn btn-outline btn-lg gap-2"
-                data-testid="go-to-todo-btn"
-              >
-                <Icon
-                  name="heroicons:document-text"
-                  size="24"
-                />
-                {{ t('home.goToTodo') }}
-              </NuxtLink>
-              <NuxtLink
-                to="/docs"
-                class="btn btn-outline btn-lg gap-2"
-                data-testid="go-to-docs-btn"
-              >
-                <Icon
-                  name="heroicons:identification"
-                  size="24"
-                />
-                {{ t('home.goToDocs') }}
-              </NuxtLink>
-              <NuxtLink
-                to="/loved"
-                class="btn btn-outline btn-lg gap-2"
-                data-testid="go-to-loved-btn"
-              >
-                <Icon
-                  name="heroicons:heart"
-                  size="24"
-                />
-                {{ t('home.goToLoved') }}
-              </NuxtLink>
-            </template>
+            <NuxtLink
+              to="/auth"
+              class="btn btn-primary btn-lg gap-2 shadow-lg hover:shadow-xl transition-shadow"
+              data-testid="hero-register-btn"
+            >
+              <Icon
+                name="heroicons:rocket-launch"
+                size="24"
+              />
+              {{ t('home.getStarted') }}
+            </NuxtLink>
 
-            <template v-else>
-              <NuxtLink
-                to="/auth"
-                class="btn btn-primary btn-lg gap-2 shadow-lg hover:shadow-xl transition-shadow"
-                data-testid="hero-register-btn"
-              >
-                <Icon
-                  name="heroicons:rocket-launch"
-                  size="24"
-                />
-                {{ t('home.getStarted') }}
-              </NuxtLink>
-
-              <NuxtLink
-                to="/auth"
-                class="btn btn-outline btn-lg gap-2"
-                data-testid="hero-login-btn"
-              >
-                <Icon
-                  name="heroicons:arrow-right-on-rectangle"
-                  size="24"
-                />
-                {{ t('home.login') }}
-              </NuxtLink>
-            </template>
+            <NuxtLink
+              to="/auth"
+              class="btn btn-outline btn-lg gap-2"
+              data-testid="hero-login-btn"
+            >
+              <Icon
+                name="heroicons:arrow-right-on-rectangle"
+                size="24"
+              />
+              {{ t('home.login') }}
+            </NuxtLink>
           </div>
         </div>
       </div>
@@ -301,7 +256,7 @@
           class="flex flex-col sm:flex-row gap-4 justify-center"
         >
           <NuxtLink
-            :to="isAuthenticated ? '/budget' : '/auth'"
+            to="/auth"
             class="btn btn-primary btn-lg gap-2 shadow-lg hover:shadow-xl transition-shadow"
             data-testid="cta-register-btn"
           >
@@ -309,19 +264,7 @@
               name="heroicons:rocket-launch"
               size="24"
             />
-            {{ isAuthenticated ? t('home.goToBudget') : t('home.getStarted') }}
-          </NuxtLink>
-          <NuxtLink
-            v-if="isAuthenticated"
-            to="/todo"
-            class="btn btn-outline btn-lg gap-2"
-            data-testid="cta-todo-btn"
-          >
-            <Icon
-              name="heroicons:document-text"
-              size="24"
-            />
-            {{ t('home.goToTodo') }}
+            {{ t('home.getStarted') }}
           </NuxtLink>
         </div>
       </div>

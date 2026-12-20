@@ -68,6 +68,7 @@ test.describe('Authentication', () => {
 
     const userDropdown = page.getByTestId('user-dropdown')
     await expect(userDropdown).toBeVisible()
+    await expect(page.getByTestId('home-sections')).toBeVisible()
   })
 
   test('successful login with redirect parameter goes to correct page', async ({ page }) => {

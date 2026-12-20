@@ -3,7 +3,7 @@
   "name": "dom.cash",
   "short_name": "dom.cash",
   "description": "Family budget, tasks and documents",
-  "start_url": "/budget",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#FFD866",
