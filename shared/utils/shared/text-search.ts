@@ -1,4 +1,4 @@
-const normalizeText = (text: string): string => text.toLowerCase().replaceAll('ё', 'е')
+export const normalizeText = (text: string): string => text.toLowerCase().replaceAll('ё', 'е')
 
 export const toSearchWords = (query: string): string[] =>
   normalizeText(query).split(/\s+/).filter(word => word.length > 0)

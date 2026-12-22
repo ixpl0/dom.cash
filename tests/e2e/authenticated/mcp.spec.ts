@@ -3,6 +3,7 @@ import type { APIRequestContext, Page } from '@playwright/test'
 import { test, expect } from '../fixtures'
 import { BASE_URL } from '../constants'
 import { cleanupUserData } from '../helpers/auth'
+import { initBudget } from '../helpers/budget-setup'
 import { acceptConfirmModal } from '../helpers/confirmation'
 import { readClipboardText } from '../helpers/text'
 import { waitForHydration } from '../helpers/wait-for-hydration'
@@ -86,8 +87,10 @@ test.describe('Claude access', () => {
     await cleanupUserData(request)
   })
 
-  test('Claude connects through OAuth, reads the granted sections and loses access after a disconnect', async ({ page, request, context }) => {
+  test('Claude connects through OAuth, reads the granted sections and loses access after a disconnect', async ({ page, request, context, workerCredentials }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.goto('/')
+    await initBudget(page, 'extended-data')
     const taskResponse = await request.post('/api/todo', { data: { content: 'Ask Claude about me', plannedDate: '2099-01-01T00:00' } })
     expect(taskResponse.ok()).toBe(true)
 
@@ -118,8 +121,22 @@ test.describe('Claude access', () => {
 
     const toolsResponse = await callMcp(request, tokens.access_token, 'tools/list')
     const { result: { tools } } = await toolsResponse.json() as { result: { tools: Array<{ name: string }> } }
-    expect(tools.map(({ name }) => name)).toEqual(['get_budget_summary', 'get_budget_month', 'list_tasks'])
+    expect(tools.map(({ name }) => name)).toEqual(['get_budget_summary', 'get_budget_month', 'search_budget_entries', 'list_tasks'])
     expect(await callTool(request, tokens.access_token, 'list_tasks')).toEqual({ count: 1, tasks: [{ text: 'Ask Claude about me', plannedDate: '2099-01-01' }] })
+    expect(await callTool(request, tokens.access_token, 'search_budget_entries', { query: 'TEST exp', from: '2099-10', to: '2099-11' })).toEqual({
+      owner: workerCredentials.email,
+      mainCurrency: 'USD',
+      count: 2,
+      expenses: {
+        count: 2,
+        total: 100,
+        totalsByDescription: { 'Test Expense': 50, 'Test Expense 2': 50 },
+        entries: [
+          { month: '2099-11', description: 'Test Expense 2', amount: 50, currency: 'USD' },
+          { month: '2099-10', description: 'Test Expense', amount: 50, currency: 'USD' },
+        ],
+      },
+    })
 
     const refreshResponse = await request.post('/oauth/token', {
       form: { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: clientId, resource: MCP_URL },

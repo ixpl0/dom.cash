@@ -1,8 +1,10 @@
-import { eq } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm'
 import type { H3Event } from 'h3'
 import { useDatabase } from '~~/server/db'
 import { entry, month } from '~~/server/db/schema'
 import type { EntryKind } from '~~/shared/schemas/common'
+import type { SavedEntry } from '~~/shared/types/budget'
+import type { MonthPosition } from '~~/shared/utils/budget/month-helpers'
 
 export interface CreateEntryParams {
   id?: string
@@ -21,6 +23,43 @@ export interface UpdateEntryParams {
   currency: string
   date?: string
   isOptional?: boolean
+}
+
+export interface EntryFilter {
+  kinds: EntryKind[]
+  fromMonth?: number
+  toMonth?: number
+}
+
+export interface ListedEntry extends SavedEntry, MonthPosition {
+  kind: EntryKind
+}
+
+export const listEntries = async (ownerId: string, { kinds, fromMonth, toMonth }: EntryFilter, event: H3Event): Promise<ListedEntry[]> => {
+  const monthNumber = sql<number>`${month.year} * 12 + ${month.month}`
+  const entryRows = await useDatabase(event)
+    .select({
+      id: entry.id,
+      kind: entry.kind,
+      description: entry.description,
+      amount: entry.amount,
+      currency: entry.currency,
+      date: entry.date,
+      isOptional: entry.isOptional,
+      year: month.year,
+      month: month.month,
+    })
+    .from(entry)
+    .innerJoin(month, eq(entry.monthId, month.id))
+    .where(and(
+      eq(month.userId, ownerId),
+      inArray(entry.kind, kinds),
+      fromMonth === undefined ? undefined : gte(monthNumber, fromMonth),
+      toMonth === undefined ? undefined : lte(monthNumber, toMonth),
+    ))
+    .orderBy(desc(month.year), desc(month.month), desc(entry.date), asc(entry.description), asc(entry.id))
+
+  return entryRows.map(entryRow => ({ ...entryRow, isOptional: entryRow.isOptional ?? false }))
 }
 
 export const getMonthOwner = async (monthId: string, event: H3Event): Promise<typeof month.$inferSelect | null> => {

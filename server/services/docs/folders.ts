@@ -9,17 +9,12 @@ import { notifyDocsParticipants } from '~~/server/services/docs/notifications'
 import { isRecognitionAvailable } from '~~/server/services/docs/recognizer'
 import { deleteStoredPrefixes, getFolderStoragePrefix } from '~~/server/services/docs/storage'
 import { chunkArray, getRowsPerInsertStatement } from '~~/server/utils/d1-limits'
+import { groupBy } from '~~/server/utils/group-by'
 import type { User } from '~~/shared/types'
 import type { CreateDocFolderPayload, DocFolderDetails, DocFolderSummary, DocParticipant, UpdateDocFolderPayload } from '~~/shared/types/docs'
 import { ERROR_KEYS } from '~~/shared/utils/shared/error-keys'
 
 type Database = ReturnType<typeof useDatabase>
-
-const groupBy = <T, K>(items: readonly T[], getKey: (item: T) => K): Map<K, T[]> =>
-  items.reduce(
-    (groups, item) => groups.set(getKey(item), [...(groups.get(getKey(item)) ?? []), item]),
-    new Map<K, T[]>(),
-  )
 
 const buildShareInserts = (db: Database, folderId: string, sharedUsers: readonly DocParticipant[], createdAt: Date) =>
   chunkArray(

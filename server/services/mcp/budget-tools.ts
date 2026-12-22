@@ -4,19 +4,27 @@ import { z } from 'zod'
 import { useDatabase } from '~~/server/db'
 import { budgetShare, user } from '~~/server/db/schema'
 import { resolveBudget, type BudgetOwner } from '~~/server/services/budget/access'
+import { listEntries, type EntryFilter, type ListedEntry } from '~~/server/services/budget/entries'
 import { getAvailableYears, loadMonths } from '~~/server/services/budget/months'
 import { getUserPlans } from '~~/server/services/budget/plans'
+import { loadExchangeRates } from '~~/server/services/budget/rates'
 import { defineMcpTool, toolError, toolResult, type McpContext } from '~~/server/services/mcp/tool-definition'
-import { usernameSchema } from '~~/shared/schemas/common'
+import { groupBy } from '~~/server/utils/group-by'
+import { entryKindSchema, usernameSchema, type EntryKind } from '~~/shared/schemas/common'
 import type { BudgetAccess, ComputedMonthData, MonthData, PlanData, SavedEntry, YearInfo, YearSummary } from '~~/shared/types/budget'
-import { convertAmount } from '~~/shared/utils/budget/budget'
+import { convertAmount, hasValidRate } from '~~/shared/utils/budget/budget'
 import { computeExpectedBalances, computeMonthData, computeYearSummary } from '~~/shared/utils/budget/budget-calculations'
 import { fromMonthNumber, toMonthNumber, type MonthPosition } from '~~/shared/utils/budget/month-helpers'
 import { getCurrencyFractionDigits } from '~~/shared/utils/shared/currency-formatter'
+import { matchesAllWords, normalizeText, toSearchWords } from '~~/shared/utils/shared/text-search'
 
 const DEFAULT_RANGE_MONTHS = 12
 const MAX_RANGE_MONTHS = 120
 const CALENDAR_MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/
+const MAX_FOUND_ENTRIES = 200
+const WRONG_RANGE_ERROR = 'from must not be later than to'
+const DEFAULT_SEARCH_KINDS: EntryKind[] = ['expense', 'income']
+const ENTRY_GROUP_NAMES: Record<EntryKind, string> = { expense: 'expenses', income: 'incomes', balance: 'balances' }
 
 interface LoadedBudget {
   owner: BudgetOwner
@@ -28,6 +36,10 @@ interface LoadedBudget {
 interface MonthRange {
   fromMonth: number
   toMonth: number
+}
+
+interface FoundEntry extends ListedEntry {
+  amountInMainCurrency: number | null
 }
 
 const usernameInput = usernameSchema
@@ -175,13 +187,16 @@ const toYearTotals = (summary: YearSummary, currency: string) => {
   }
 }
 
-const toEntryLine = ({ description, amount, currency, date, isOptional }: SavedEntry, { exchangeRates }: MonthData, mainCurrency: string) => ({
+const convertToMainCurrency = ({ amount, currency }: SavedEntry, exchangeRates: Record<string, number>, mainCurrency: string): number | null => {
+  const hasRates = currency === mainCurrency || [currency, mainCurrency].every(code => hasValidRate(exchangeRates, code))
+  return hasRates ? convertAmount(amount, currency, mainCurrency, exchangeRates) : null
+}
+
+const toEntryLine = ({ description, amount, currency, date, isOptional }: SavedEntry, amountInMainCurrency: number | null, mainCurrency: string) => ({
   description,
   amount,
   currency,
-  ...(currency === mainCurrency
-    ? {}
-    : { inMainCurrency: roundAmount(convertAmount(amount, currency, mainCurrency, exchangeRates), mainCurrency) }),
+  ...(currency === mainCurrency || amountInMainCurrency === null ? {} : { inMainCurrency: roundAmount(amountInMainCurrency, mainCurrency) }),
   ...(date ? { date } : {}),
   ...(isOptional ? { optional: true } : {}),
 })
@@ -227,7 +242,7 @@ export const getBudgetSummaryTool = defineMcpTool({
     const range = resolveSummaryRange(budget, from, to)
 
     if (range && to !== undefined && range.fromMonth > range.toMonth) {
-      return toolError('from must not be later than to')
+      return toolError(WRONG_RANGE_ERROR)
     }
 
     if (range && range.toMonth - range.fromMonth + 1 > MAX_RANGE_MONTHS) {
@@ -273,15 +288,107 @@ export const getBudgetMonthTool = defineMcpTool({
     }
 
     const { username: owner, mainCurrency } = budget.owner
+    const toMonthEntryLine = (entry: SavedEntry) =>
+      toEntryLine(entry, convertToMainCurrency(entry, monthData.exchangeRates, mainCurrency), mainCurrency)
 
     return toolResult({
       owner,
       mainCurrency,
       access: budget.access,
       totals: toMonthTotals(monthData, mainCurrency),
-      balances: monthData.balanceSources.map(entry => toEntryLine(entry, monthData, mainCurrency)),
-      incomes: monthData.incomeEntries.map(entry => toEntryLine(entry, monthData, mainCurrency)),
-      expenses: monthData.expenseEntries.map(entry => toEntryLine(entry, monthData, mainCurrency)),
+      balances: monthData.balanceSources.map(toMonthEntryLine),
+      incomes: monthData.incomeEntries.map(toMonthEntryLine),
+      expenses: monthData.expenseEntries.map(toMonthEntryLine),
+    })
+  },
+})
+
+const findEntries = async ({ id, mainCurrency }: BudgetOwner, filter: EntryFilter, query: string, event: H3Event): Promise<FoundEntry[]> => {
+  const words = toSearchWords(query)
+  const entries = (await listEntries(id, filter, event)).filter(({ description }) => matchesAllWords([description], words))
+  const getExchangeRates = await loadExchangeRates(entries.filter(({ currency }) => currency !== mainCurrency), event)
+
+  return entries.map((entry) => {
+    const exchangeRates = entry.currency === mainCurrency ? {} : getExchangeRates(entry.year, entry.month).rates
+    return { ...entry, amountInMainCurrency: convertToMainCurrency(entry, exchangeRates, mainCurrency) }
+  })
+}
+
+const sumInMainCurrency = (entries: readonly FoundEntry[]): number =>
+  entries.reduce((total, { amountInMainCurrency }) => total + (amountInMainCurrency ?? 0), 0)
+
+const sumByDescription = (entries: readonly FoundEntry[], mainCurrency: string): Record<string, number> => {
+  const entriesByName = groupBy(entries, ({ description }) => normalizeText(description))
+
+  return Object.fromEntries([...entriesByName.values()]
+    .flatMap((sameNameEntries): Array<[string, number]> => {
+      const [latestEntry] = sameNameEntries
+      return latestEntry ? [[latestEntry.description, roundAmount(sumInMainCurrency(sameNameEntries), mainCurrency)]] : []
+    })
+    .sort(([, firstTotal], [, secondTotal]) => secondTotal - firstTotal)
+    .slice(0, MAX_FOUND_ENTRIES))
+}
+
+const toFoundEntryLine = (entry: FoundEntry, mainCurrency: string) => {
+  const month = formatCalendarMonth(entry)
+
+  return {
+    ...(entry.date?.startsWith(month) ? {} : { month }),
+    ...toEntryLine(entry, entry.amountInMainCurrency, mainCurrency),
+  }
+}
+
+const describeFoundEntries = (kind: EntryKind, entries: readonly FoundEntry[], mainCurrency: string) => {
+  const currenciesWithoutRate = [...new Set(entries.filter(entry => entry.amountInMainCurrency === null).map(({ currency }) => currency))]
+
+  return {
+    count: entries.length,
+    ...(kind === 'balance'
+      ? {}
+      : { total: roundAmount(sumInMainCurrency(entries), mainCurrency), totalsByDescription: sumByDescription(entries, mainCurrency) }),
+    ...(currenciesWithoutRate.length > 0 ? { missingRates: currenciesWithoutRate } : {}),
+    entries: entries.slice(0, MAX_FOUND_ENTRIES).map(entry => toFoundEntryLine(entry, mainCurrency)),
+    ...(entries.length > MAX_FOUND_ENTRIES ? { truncated: true } : {}),
+  }
+}
+
+export const searchBudgetEntriesTool = defineMcpTool({
+  name: 'search_budget_entries',
+  title: 'Search budget entries',
+  description: 'Expenses and incomes of a dom.cash budget from all months in one call, newest first: how much went on the car this year, '
+    + 'when the fridge was bought. The query matches inside words, so short stems find every form. '
+    + 'Descriptions are free text, so for a whole topic leave the query out, narrow the months and pick the entries by meaning. '
+    + 'total and totalsByDescription are in the main currency and count every match, even when the list is truncated. '
+    + 'An entry without a date has its month. Spending that was not recorded is not here, see pocketExpenses in get_budget_summary.',
+  scope: 'budget',
+  input: z.object({
+    username: usernameInput,
+    query: z.string().trim().min(1).max(200).optional().describe('Words that must all occur in the description of an entry'),
+    kind: entryKindSchema.optional().describe('Only this kind; omit for expenses and incomes. balance: the accounts that make up the start balance of every month'),
+    from: calendarMonthInput('First month, YYYY-MM; omit for the whole history'),
+    to: calendarMonthInput('Last month, YYYY-MM'),
+  }),
+  run: async ({ username, query, kind, from, to }, { event, user: viewer }) => {
+    const fromMonth = from === undefined ? undefined : parseCalendarMonth(from)
+    const toMonth = to === undefined ? undefined : parseCalendarMonth(to)
+
+    if (fromMonth !== undefined && toMonth !== undefined && fromMonth > toMonth) {
+      return toolError(WRONG_RANGE_ERROR)
+    }
+
+    const { owner } = await resolveBudget(event, viewer, username, 'read')
+    const kinds = kind ? [kind] : DEFAULT_SEARCH_KINDS
+    const entries = await findEntries(owner, { kinds, fromMonth, toMonth }, query ?? '', event)
+    const groups = kinds
+      .map(groupKind => ({ groupKind, groupEntries: entries.filter(entry => entry.kind === groupKind) }))
+      .filter(({ groupEntries }) => groupEntries.length > 0)
+
+    return toolResult({
+      owner: owner.username,
+      mainCurrency: owner.mainCurrency,
+      count: entries.length,
+      ...Object.fromEntries(groups.map(({ groupKind, groupEntries }) =>
+        [ENTRY_GROUP_NAMES[groupKind], describeFoundEntries(groupKind, groupEntries, owner.mainCurrency)])),
     })
   },
 })

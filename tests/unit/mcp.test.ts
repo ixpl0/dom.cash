@@ -150,6 +150,7 @@ test('tools/list shows the tools of the token scopes, read-only ones apart from 
   assert.deepEqual(allTools.map(({ name }) => name), [
     'get_budget_summary',
     'get_budget_month',
+    'search_budget_entries',
     'list_tasks',
     'list_task_contacts',
     'add_task',
@@ -171,6 +172,7 @@ test('tools/list shows the tools of the token scopes, read-only ones apart from 
   assert.deepEqual(Object.fromEntries(allTools.map(({ name, annotations }) => [name, annotations])), {
     get_budget_summary: readOnly,
     get_budget_month: readOnly,
+    search_budget_entries: readOnly,
     list_tasks: readOnly,
     list_task_contacts: readOnly,
     add_task: adding,
@@ -404,6 +406,177 @@ test('get_budget_month takes the latest recorded month by default and knows plan
     isError: true,
     text: 'The budget has no data for 2020-01',
   })
+})
+
+const createBudgetHistory = async (): Promise<TestDatabase> => {
+  const database = await createDatabaseWithUsers()
+  const db = useDatabase(database.event)
+  await db.insert(currency).values([
+    { date: '2025-12-01', rates: { USD: 1, EUR: 0.8 } },
+    { date: '2026-06-01', rates: { USD: 1, EUR: 0.5 } },
+  ])
+  await db.insert(month).values([
+    { id: 'december', userId: owner.id, year: 2025, month: 11 },
+    { id: 'june', userId: owner.id, year: 2026, month: 5 },
+    { id: 'july', userId: owner.id, year: 2026, month: 6 },
+    { id: 'stranger-july', userId: stranger.id, year: 2026, month: 6 },
+  ])
+  await db.insert(entry).values([
+    { id: 'december-insurance', monthId: 'december', kind: 'expense', description: 'Страховка на машину', amount: 400, currency: 'EUR', date: '2025-12-10' },
+    { id: 'december-fridge', monthId: 'december', kind: 'expense', description: 'Холодильник', amount: 900, currency: 'USD', date: '2025-12-20' },
+    { id: 'december-salary', monthId: 'december', kind: 'income', description: 'Зарплата', amount: 3000, currency: 'USD', date: '2025-12-05' },
+    { id: 'june-insurance', monthId: 'june', kind: 'expense', description: 'страховка на машину', amount: 300, currency: 'EUR', date: '2026-06-10' },
+    { id: 'june-petrol', monthId: 'june', kind: 'expense', description: 'Бензин для машины', amount: 60, currency: 'USD', date: '2026-06-03' },
+    { id: 'june-refund', monthId: 'june', kind: 'income', description: 'Возврат за машину', amount: 100, currency: 'USD', date: '2026-06-15' },
+  ])
+  await db.insert(entry).values([
+    { id: 'june-gift', monthId: 'june', kind: 'expense', description: 'Подарок', amount: 50, currency: 'USD', isOptional: true },
+    { id: 'june-account', monthId: 'june', kind: 'balance', description: 'Счёт на машину', amount: 1000, currency: 'EUR' },
+    { id: 'july-petrol', monthId: 'july', kind: 'expense', description: 'Бензин для машины', amount: 40, currency: 'USD', date: '2026-07-02' },
+    { id: 'stranger-petrol', monthId: 'stranger-july', kind: 'expense', description: 'Бензин для машины', amount: 77, currency: 'USD', date: '2026-07-03' },
+  ])
+  await db.insert(budgetShare).values({ id: 'share', ownerId: owner.id, sharedWithId: friend.id, access: 'read', createdAt: NOW })
+  return database
+}
+
+const CAR_ENTRIES = {
+  owner: owner.username,
+  mainCurrency: 'USD',
+  count: 5,
+  expenses: {
+    count: 4,
+    total: 1200,
+    totalsByDescription: { 'страховка на машину': 1100, 'Бензин для машины': 100 },
+    entries: [
+      { description: 'Бензин для машины', amount: 40, currency: 'USD', date: '2026-07-02' },
+      { description: 'страховка на машину', amount: 300, currency: 'EUR', inMainCurrency: 600, date: '2026-06-10' },
+      { description: 'Бензин для машины', amount: 60, currency: 'USD', date: '2026-06-03' },
+      { description: 'Страховка на машину', amount: 400, currency: 'EUR', inMainCurrency: 500, date: '2025-12-10' },
+    ],
+  },
+  incomes: {
+    count: 1,
+    total: 100,
+    totalsByDescription: { 'Возврат за машину': 100 },
+    entries: [{ description: 'Возврат за машину', amount: 100, currency: 'USD', date: '2026-06-15' }],
+  },
+}
+
+test('search_budget_entries finds a word in every month with two queries and adds up the entries of one name', async (context) => {
+  pinClock(context)
+  const database = await createBudgetHistory()
+  const earlierQueryCount = database.getQueries().length
+
+  const found = await readToolData(database, owner, 'search_budget_entries', { query: 'МАШИН' }) as typeof CAR_ENTRIES
+
+  assert.deepEqual(found, CAR_ENTRIES)
+  assert.deepEqual(Object.keys(found.expenses.totalsByDescription), ['страховка на машину', 'Бензин для машины'])
+  assert.equal(database.getQueries().length - earlierQueryCount, 2)
+})
+
+test('search_budget_entries narrows the search by words, kind and months', async (context) => {
+  pinClock(context)
+  const database = await createBudgetHistory()
+  const countEntries = async (args: Record<string, unknown>): Promise<Record<string, number>> => {
+    const { expenses, incomes, balances } = await readToolData(database, owner, 'search_budget_entries', args) as Record<string, { count: number } | undefined>
+    return { expenses: expenses?.count ?? 0, incomes: incomes?.count ?? 0, balances: balances?.count ?? 0 }
+  }
+
+  assert.deepEqual(await countEntries({}), { expenses: 6, incomes: 2, balances: 0 })
+  assert.deepEqual(await countEntries({ query: 'машин страхов' }), { expenses: 2, incomes: 0, balances: 0 })
+  assert.deepEqual(await countEntries({ kind: 'income' }), { expenses: 0, incomes: 2, balances: 0 })
+  assert.deepEqual(await countEntries({ from: '2026-06' }), { expenses: 4, incomes: 1, balances: 0 })
+  assert.deepEqual(await countEntries({ to: '2025-12' }), { expenses: 2, incomes: 1, balances: 0 })
+  assert.deepEqual(await countEntries({ from: '2026-06', to: '2026-06', query: 'бензин' }), { expenses: 1, incomes: 0, balances: 0 })
+  assert.deepEqual(await callTool(database, owner, 'search_budget_entries', { from: '2026-07', to: '2026-06' }), {
+    isError: true,
+    text: 'from must not be later than to',
+  })
+})
+
+test('search_budget_entries gives the month of an entry without a date and never adds up balances', async (context) => {
+  pinClock(context)
+  const database = await createBudgetHistory()
+
+  assert.deepEqual(await readToolData(database, owner, 'search_budget_entries', { query: 'подарок' }), {
+    owner: owner.username,
+    mainCurrency: 'USD',
+    count: 1,
+    expenses: {
+      count: 1,
+      total: 50,
+      totalsByDescription: { Подарок: 50 },
+      entries: [{ month: '2026-06', description: 'Подарок', amount: 50, currency: 'USD', optional: true }],
+    },
+  })
+  assert.deepEqual(await readToolData(database, owner, 'search_budget_entries', { query: 'счет', kind: 'balance' }), {
+    owner: owner.username,
+    mainCurrency: 'USD',
+    count: 1,
+    balances: {
+      count: 1,
+      entries: [{ month: '2026-06', description: 'Счёт на машину', amount: 1000, currency: 'EUR', inMainCurrency: 2000 }],
+    },
+  })
+  assert.deepEqual(await readToolData(database, owner, 'search_budget_entries', { query: 'самолёт' }), {
+    owner: owner.username,
+    mainCurrency: 'USD',
+    count: 0,
+  })
+})
+
+test('search_budget_entries shows a shared budget to its reader and to nobody else', async (context) => {
+  pinClock(context)
+  const database = await createBudgetHistory()
+
+  assert.deepEqual(await readToolData(database, friend, 'search_budget_entries', { username: owner.username, query: 'машин' }), CAR_ENTRIES)
+  assert.deepEqual(await callTool(database, stranger, 'search_budget_entries', { username: owner.username }), { isError: true, text: 'access_denied' })
+})
+
+test('an amount in a currency without a rate is not converted and stays out of the totals', async (context) => {
+  pinClock(context)
+  const database = await createBudgetHistory()
+  await useDatabase(database.event).insert(entry).values([
+    { id: 'june-taxi', monthId: 'june', kind: 'expense', description: 'Такси', amount: 100, currency: 'GEL', date: '2026-06-20' },
+    { id: 'june-airport-taxi', monthId: 'june', kind: 'expense', description: 'Такси', amount: 30, currency: 'EUR', date: '2026-06-01' },
+  ])
+  const taxiLine = { description: 'Такси', amount: 100, currency: 'GEL', date: '2026-06-20' }
+
+  const found = await readToolData(database, owner, 'search_budget_entries', { query: 'такси' }) as Record<string, unknown>
+  const june = await readToolData(database, owner, 'get_budget_month', { month: '2026-06' }) as { expenses: Array<{ currency: string }> }
+
+  assert.deepEqual(found.expenses, {
+    count: 2,
+    total: 60,
+    totalsByDescription: { Такси: 60 },
+    missingRates: ['GEL'],
+    entries: [taxiLine, { description: 'Такси', amount: 30, currency: 'EUR', inMainCurrency: 60, date: '2026-06-01' }],
+  })
+  assert.deepEqual(june.expenses.filter(({ currency: code }) => code === 'GEL'), [taxiLine])
+})
+
+test('search_budget_entries lists the latest 200 entries and still counts all of them', async (context) => {
+  pinClock(context)
+  const database = await createBudgetHistory()
+  const db = useDatabase(database.event)
+  await Promise.all(Array.from({ length: 205 }, (_, index) => db.insert(entry).values({
+    id: `coffee-${index}`,
+    monthId: index < 5 ? 'december' : 'july',
+    kind: 'expense',
+    description: 'Coffee',
+    amount: 2,
+    currency: 'USD',
+  })))
+
+  const { expenses } = await readToolData(database, owner, 'search_budget_entries', { query: 'coffee' }) as {
+    expenses: { count: number, total: number, truncated?: boolean, entries: Array<{ month: string }> }
+  }
+
+  assert.equal(expenses.count, 205)
+  assert.equal(expenses.total, 410)
+  assert.equal(expenses.truncated, true)
+  assert.equal(expenses.entries.length, 200)
+  assert.equal(expenses.entries.every(({ month: entryMonth }) => entryMonth === '2026-07'), true)
 })
 
 test('describeRecurrence names every kind of repetition', () => {

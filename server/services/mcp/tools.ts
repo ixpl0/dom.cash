@@ -1,4 +1,4 @@
-import { getBudgetMonthTool, getBudgetSummaryTool } from '~~/server/services/mcp/budget-tools'
+import { getBudgetMonthTool, getBudgetSummaryTool, searchBudgetEntriesTool } from '~~/server/services/mcp/budget-tools'
 import { listDocFoldersTool, searchDocumentsTool } from '~~/server/services/mcp/docs-tools'
 import {
   addLovedItemTool,
@@ -22,6 +22,7 @@ import type { McpScope } from '~~/shared/schemas/mcp'
 const MCP_TOOLS: readonly McpTool[] = [
   getBudgetSummaryTool,
   getBudgetMonthTool,
+  searchBudgetEntriesTool,
   listTasksTool,
   listTaskContactsTool,
   addTaskTool,
