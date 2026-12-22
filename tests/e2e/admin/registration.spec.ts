@@ -12,6 +12,12 @@ const createVisitorPage = async (browser: Browser): Promise<Page> => {
   return context.newPage()
 }
 
+const changeRegistration = async (page: Page, control: 'registration-toggle' | 'registration-open-temporarily'): Promise<void> => {
+  const saved = page.waitForResponse(response => response.url().endsWith('/api/admin/registration') && response.request().method() === 'PUT')
+  await page.getByTestId(control).click()
+  await saved
+}
+
 const openAuthPage = async (page: Page): Promise<void> => {
   await page.goto('/auth')
   await waitForHydration(page)
@@ -33,7 +39,7 @@ test.describe('Registration switch', () => {
     await expect(toggle).toBeChecked()
     await expect(page.getByTestId('registration-open-temporarily')).toHaveCount(0)
 
-    await toggle.click()
+    await changeRegistration(page, 'registration-toggle')
     await expect(toggle).not.toBeChecked()
     await expect(page.getByTestId('registration-open-temporarily')).toBeVisible()
 
@@ -48,7 +54,7 @@ test.describe('Registration switch', () => {
     })
     expect(response.status()).toBe(403)
 
-    await toggle.click()
+    await changeRegistration(page, 'registration-toggle')
     await expect(toggle).toBeChecked()
 
     await openAuthPage(visitorPage)
@@ -60,7 +66,7 @@ test.describe('Registration switch', () => {
 
   test('existing users sign in while registration is closed', async ({ page, browser, workerCredentials }) => {
     const toggle = page.getByTestId('registration-toggle')
-    await toggle.click()
+    await changeRegistration(page, 'registration-toggle')
     await expect(toggle).not.toBeChecked()
 
     const visitorPage = await createVisitorPage(browser)
@@ -77,10 +83,10 @@ test.describe('Registration switch', () => {
 
   test('registration opened for a while counts down and lets visitors register', async ({ page, browser }) => {
     const toggle = page.getByTestId('registration-toggle')
-    await toggle.click()
+    await changeRegistration(page, 'registration-toggle')
     await expect(toggle).not.toBeChecked()
 
-    await page.getByTestId('registration-open-temporarily').click()
+    await changeRegistration(page, 'registration-open-temporarily')
     await expect(toggle).toBeChecked()
     await expect(page.getByTestId('registration-countdown')).toBeVisible()
     await expect(page.getByTestId('registration-status')).toContainText(/1[45]:\d{2}/)
