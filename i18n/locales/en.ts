@@ -533,6 +533,7 @@ export default {
     unauthorized: 'Authentication required',
     forbidden: 'Access denied',
     invalid_credentials: 'Invalid credentials',
+    sign_in_paused: 'Too many failed sign-in attempts. Wait 15 minutes or reset your password.',
     account_exists_google: 'Account exists with Google OAuth. Please use Google sign-in.',
     user_not_found: 'User not found',
     month_not_found: 'Month not found',

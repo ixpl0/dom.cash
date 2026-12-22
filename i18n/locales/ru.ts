@@ -534,6 +534,7 @@ export default {
     unauthorized: 'Требуется авторизация',
     forbidden: 'Доступ запрещён',
     invalid_credentials: 'Неверные учётные данные',
+    sign_in_paused: 'Слишком много неудачных попыток входа. Подождите 15 минут или сбросьте пароль.',
     account_exists_google: 'Аккаунт создан через Google OAuth. Пожалуйста, используйте вход через Google.',
     user_not_found: 'Пользователь не найден',
     month_not_found: 'Месяц не найден',

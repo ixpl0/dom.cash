@@ -3,6 +3,7 @@ export const ERROR_KEYS = {
   UNAUTHORIZED: 'serverErrors.unauthorized',
   FORBIDDEN: 'serverErrors.forbidden',
   INVALID_CREDENTIALS: 'serverErrors.invalid_credentials',
+  SIGN_IN_PAUSED: 'serverErrors.sign_in_paused',
   ACCOUNT_EXISTS_GOOGLE: 'serverErrors.account_exists_google',
   ACCOUNT_EXISTS_PASSWORD: 'serverErrors.account_exists_password',
   USER_NOT_FOUND: 'serverErrors.user_not_found',

@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test'
-import { INPUT_LIMITS, DEV_VERIFICATION_CODE } from '../constants'
+import { BASE_URL, INPUT_LIMITS, DEV_VERIFICATION_CODE } from '../constants'
 import { waitForHydration } from '../helpers/wait-for-hydration'
 import { createTestEmail } from '../helpers/users'
-import { logout } from '../helpers/auth'
+import { logout, registerUser } from '../helpers/auth'
 
 test.describe('Authentication', () => {
   test.beforeEach(async ({ page }) => {
@@ -161,6 +161,40 @@ test.describe('Authentication', () => {
     await page.getByTestId('login-btn').click()
 
     await expect(page).toHaveURL('/auth')
+  })
+
+  test('pauses sign-in after five wrong passwords until the password is reset', async ({ page }) => {
+    const username = createTestEmail('auth')
+    const password = 'TestPassword123!'
+    const newPassword = 'NewPassword789!'
+    const post = (path: string, data: Record<string, string>) => page.request.post(`${BASE_URL}/api/auth${path}`, { data })
+
+    await registerUser(page, username, password)
+    await page.context().clearCookies()
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      expect((await post('', { username, password: 'WrongPassword456!' })).status()).toBe(401)
+    }
+
+    await page.goto('/auth')
+    await waitForHydration(page)
+    await page.getByTestId('email-input').fill(username)
+    await page.getByTestId('password-input').fill(password)
+    const refusedSignIn = page.waitForResponse(response => new URL(response.url()).pathname === '/api/auth')
+    await page.getByTestId('login-btn').click()
+
+    expect((await refusedSignIn).status()).toBe(429)
+    await expect(page.getByTestId('toast-error')).toBeVisible()
+    await expect(page).toHaveURL('/auth')
+
+    expect((await post('/forgot-password', { email: username })).ok()).toBe(true)
+    expect((await post('/reset-password', { email: username, code: DEV_VERIFICATION_CODE, newPassword })).ok()).toBe(true)
+
+    await page.getByTestId('password-input').fill(newPassword)
+    await page.getByTestId('login-btn').click()
+
+    await page.waitForURL('/')
+    await expect(page.getByTestId('user-dropdown')).toBeVisible()
   })
 
   test('logs in with the email typed in another case', async ({ page }) => {

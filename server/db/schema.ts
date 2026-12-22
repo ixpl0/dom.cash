@@ -21,6 +21,8 @@ export const user = sqliteTable(
     emailVerified: integer('email_verified', { mode: 'boolean' }).notNull().default(false),
     isAdmin: integer('is_admin', { mode: 'boolean' }).notNull().default(false),
     lastActivityAt: integer('last_activity_at', { mode: 'timestamp' }),
+    failedSignInCount: integer('failed_sign_in_count').notNull().default(0),
+    lastFailedSignInAt: integer('last_failed_sign_in_at', { mode: 'timestamp' }),
   },
   t => [
     check('ck_user_currency_3_upper', sql`${t.mainCurrency} GLOB '[A-Z][A-Z][A-Z]'`),
