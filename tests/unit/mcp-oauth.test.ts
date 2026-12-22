@@ -126,7 +126,7 @@ test('the metadata documents send Claude to the authorization server and its reg
   assert.deepEqual(buildProtectedResourceMetadata(ISSUER), {
     resource: MCP_URL,
     authorization_servers: [ISSUER],
-    scopes_supported: ['budget', 'todo', 'docs', 'loved', 'loved_write'],
+    scopes_supported: ['budget', 'todo', 'docs', 'loved', 'todo_write', 'loved_write'],
     bearer_methods_supported: ['header'],
     resource_name: 'dom.cash',
   })
@@ -135,7 +135,7 @@ test('the metadata documents send Claude to the authorization server and its reg
     authorization_endpoint: `${ISSUER}/oauth/authorize`,
     token_endpoint: `${ISSUER}/oauth/token`,
     registration_endpoint: `${ISSUER}/oauth/register`,
-    scopes_supported: ['budget', 'todo', 'docs', 'loved', 'loved_write'],
+    scopes_supported: ['budget', 'todo', 'docs', 'loved', 'todo_write', 'loved_write'],
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     token_endpoint_auth_methods_supported: ['none'],
@@ -210,8 +210,8 @@ test('registerOAuthClient removes the unused clients and their codes through ind
 
 test('parseRequestedScopes keeps the known scopes in a fixed order', () => {
   assert.deepEqual(parseRequestedScopes('docs budget offline_access'), ['budget', 'docs'])
-  assert.deepEqual(parseRequestedScopes(undefined), ['budget', 'todo', 'docs', 'loved', 'loved_write'])
-  assert.deepEqual(parseRequestedScopes('offline_access'), ['budget', 'todo', 'docs', 'loved', 'loved_write'])
+  assert.deepEqual(parseRequestedScopes(undefined), ['budget', 'todo', 'docs', 'loved', 'todo_write', 'loved_write'])
+  assert.deepEqual(parseRequestedScopes('offline_access'), ['budget', 'todo', 'docs', 'loved', 'todo_write', 'loved_write'])
 })
 
 test('describeAuthorizationRequest names the client, the host it returns to and the requested scopes', async () => {
@@ -262,13 +262,16 @@ test('an approval needs at least one requested scope', async () => {
   assert.equal(countRows(database, 'oauth_authorization_code'), 0)
 })
 
-test('toggleMcpScope ticks reading Loved together with changing it and unticks changing it together with reading', () => {
+test('toggleMcpScope ticks reading a section together with changing it and unticks changing it together with reading', () => {
   assert.deepEqual(toggleMcpScope(['budget'], 'loved_write', true), ['budget', 'loved', 'loved_write'])
   assert.deepEqual(toggleMcpScope(['budget', 'loved', 'loved_write'], 'loved', false), ['budget'])
   assert.deepEqual(toggleMcpScope(['budget', 'loved', 'loved_write'], 'loved_write', false), ['budget', 'loved'])
   assert.deepEqual(toggleMcpScope(['loved'], 'docs', true), ['docs', 'loved'])
+  assert.deepEqual(toggleMcpScope(['loved', 'loved_write'], 'todo_write', true), ['todo', 'loved', 'todo_write', 'loved_write'])
+  assert.deepEqual(toggleMcpScope(['todo', 'loved', 'todo_write', 'loved_write'], 'todo', false), ['loved', 'loved_write'])
   assert.deepEqual(expandMcpScopes(['loved_write', 'todo']), ['todo', 'loved', 'loved_write'])
   assert.equal(isMcpWriteScope('loved_write'), true)
+  assert.equal(isMcpWriteScope('todo_write'), true)
   assert.equal(isMcpWriteScope('loved'), false)
 })
 

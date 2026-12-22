@@ -123,7 +123,8 @@
 import type { RecurrencePattern } from '~~/shared/types/recurrence'
 import type { TodoConnection } from '~~/shared/types/todo'
 import { TODO_CONTENT_MAX_LENGTH, todoFormSchema } from '~~/shared/schemas/todo'
-import { calculateInitialDate, formatDateForDb, isSameRecurrence } from '~~/shared/utils/recurrence'
+import { isSameRecurrence } from '~~/shared/utils/recurrence'
+import { toPlannedDate } from '~~/shared/utils/todo'
 
 interface TodoForm {
   content: string
@@ -202,20 +203,9 @@ const toggleSharedUser = (userId: string): void => {
     : [...sharedWithUserIds, userId]
 }
 
-const computePlannedDate = (): string | null => {
-  const { plannedDate, recurrence } = form.value
-  const userDate = plannedDate ? new Date(`${plannedDate}T00:00`) : null
-
-  if (recurrence) {
-    return formatDateForDb(calculateInitialDate(recurrence, userDate))
-  }
-
-  return userDate ? `${plannedDate}T00:00` : null
-}
-
 const saveTodo = async (): Promise<void> => {
   const { content, recurrence, sharedWithUserIds } = form.value
-  const plannedDate = computePlannedDate()
+  const plannedDate = toPlannedDate(form.value.plannedDate || null, recurrence)
 
   if (editingTodo.value) {
     await todoStore.updateTodo(editingTodo.value.id, {

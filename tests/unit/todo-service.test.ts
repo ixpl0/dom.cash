@@ -5,10 +5,11 @@ import { budgetShare, todo, todoShare, user } from '../../server/db/schema'
 import { countOverdueTodos, createTodo, deleteTodo, listTodos, setTodoCompletion, updateTodo } from '../../server/services/todo'
 import { chunkArray, getRowsPerInsertStatement } from '../../server/utils/d1-limits'
 import type { User } from '../../shared/types'
+import type { RecurrencePattern } from '../../shared/types/recurrence'
 import type { TodoListItem } from '../../shared/types/todo'
 import { todoCompletionSchema } from '../../shared/schemas/todo'
 import { ERROR_KEYS } from '../../shared/utils/shared/error-keys'
-import { getSeenPlannedDate, isTodoOverdue } from '../../shared/utils/todo'
+import { getSeenPlannedDate, isTodoOverdue, toPlannedDate } from '../../shared/utils/todo'
 import { listenToNotifications } from './helpers/notifications'
 import { createTestDatabase, type TestDatabase } from './helpers/test-database'
 
@@ -371,6 +372,17 @@ test('isTodoOverdue treats no task as overdue until the local date is known', ()
 test('getSeenPlannedDate gives the date part of the planned date', () => {
   assert.equal(getSeenPlannedDate({ plannedDate: '2026-09-28T00:00' }), '2026-09-28')
   assert.equal(getSeenPlannedDate({ plannedDate: null }), null)
+})
+
+test('toPlannedDate stores the chosen day, and for a repeating task the first day that fits', (context) => {
+  context.mock.timers.enable({ apis: ['Date'], now: new Date('2026-09-29T12:00:00') })
+  const onMondays: RecurrencePattern = { type: 'weekdays', days: [1] }
+
+  assert.equal(toPlannedDate(null, null), null)
+  assert.equal(toPlannedDate('2026-09-30', null), '2026-09-30T00:00')
+  assert.equal(toPlannedDate('2026-09-30', onMondays), '2026-10-05T00:00')
+  assert.equal(toPlannedDate('2026-10-05', onMondays), '2026-10-05T00:00')
+  assert.equal(toPlannedDate(null, onMondays), '2026-10-05T00:00')
 })
 
 test('todoCompletionSchema requires the planned date the client sees', () => {

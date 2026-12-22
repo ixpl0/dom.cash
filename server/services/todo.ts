@@ -135,6 +135,11 @@ export const listTodos = async (viewerId: string, event: H3Event): Promise<TodoL
     toTodoListItem(todoRow, ownerUsername, sharedWithByTodoId.get(todoRow.id) ?? [], viewerId))
 }
 
+export const getTodo = async (viewerId: string, todoId: string, event: H3Event): Promise<TodoListItem> => {
+  const { todoRow, ownerUsername, sharedWith } = await getTodoAccess(todoId, viewerId, ERROR_KEYS.INSUFFICIENT_PERMISSIONS_VIEW, event)
+  return toTodoListItem(todoRow, ownerUsername, sharedWith, viewerId)
+}
+
 export const countOverdueTodos = async (viewerId: string, today: string, event: H3Event): Promise<number> => {
   const db = useDatabase(event)
   const [result] = await db

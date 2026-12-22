@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { listConnections } from '~~/server/services/connections'
 import { createLovedItem, deleteLovedItem, listLovedItems, listLovedShares, updateLovedItem, updateLovedShares } from '~~/server/services/loved'
-import { defineMcpTool, toolError, toolResult, type McpToolAnnotations } from '~~/server/services/mcp/tool-definition'
+import { createShareWithSchema, findUserIds, listContactNames, refuseUnknownPeople, toUsernames } from '~~/server/services/mcp/sharing'
+import { ADD_ANNOTATIONS, CHANGE_ANNOTATIONS, defineMcpTool, toolError, toolResult } from '~~/server/services/mcp/tool-definition'
 import {
   LOVED_MAX_SHARED_USERS,
   LOVED_TAG_MAX_LENGTH,
@@ -11,17 +12,15 @@ import {
   lovedTitleSchema,
   lovedUrlSchema,
 } from '~~/shared/schemas/loved'
-import type { LovedItem, LovedParticipant } from '~~/shared/types/loved'
+import type { LovedItem } from '~~/shared/types/loved'
 import { countLovedTags, filterLovedItems, normalizeLovedTag, normalizeLovedUrl } from '~~/shared/utils/loved'
 import { getPlainDate } from '~~/shared/utils/shared/dates'
 
 const MAX_ITEMS = 200
 
-const USERNAME_MAX_LENGTH = 320
-
 const ITEM_ID_MAX_LENGTH = 100
 
-const CHANGE_ANNOTATIONS: McpToolAnnotations = { readOnlyHint: false, destructiveHint: true, idempotentHint: true }
+const CONTACTS_TOOL_NAME = 'list_loved_contacts'
 
 const itemIdSchema = z.string().trim().min(1).max(ITEM_ID_MAX_LENGTH).describe('The id of the thing from list_loved_items')
 
@@ -31,9 +30,7 @@ const linkSchema = z.string().max(LOVED_URL_MAX_LENGTH)
   .nullable()
   .describe('A link to the thing, http or https. A link without a scheme gets https://, null or an empty string removes the link')
 
-const shareWithSchema = z.array(z.string().trim().min(1).max(USERNAME_MAX_LENGTH)).max(LOVED_MAX_SHARED_USERS)
-
-const toUsernames = (people: readonly LovedParticipant[]): string[] => people.map(({ username }) => username)
+const shareWithSchema = createShareWithSchema(LOVED_MAX_SHARED_USERS)
 
 const toItemLine = ({ id, title, url, note, tags, createdAt, isOwner, ownerUsername, sharedWith }: LovedItem, withId: boolean) => ({
   ...(withId ? { id } : {}),
@@ -45,18 +42,6 @@ const toItemLine = ({ id, title, url, note, tags, createdAt, isOwner, ownerUsern
   ...(isOwner ? {} : { owner: ownerUsername }),
   ...(sharedWith.length > 0 ? { sharedWith: toUsernames(sharedWith) } : {}),
 })
-
-const findUserIds = (usernames: readonly string[], people: readonly LovedParticipant[]) => {
-  const idsByUsername = new Map(people.map(({ id, username }) => [username.toLowerCase(), id]))
-
-  return {
-    userIds: usernames.flatMap(username => idsByUsername.get(username.toLowerCase()) ?? []),
-    unknownUsernames: usernames.filter(username => !idsByUsername.has(username.toLowerCase())),
-  }
-}
-
-const refuseUnknownPeople = (usernames: readonly string[]) =>
-  toolError(`Not among the people the user can share with: ${usernames.join(', ')}. list_loved_contacts names them.`)
 
 export const listLovedItemsTool = defineMcpTool({
   name: 'list_loved_items',
@@ -89,17 +74,13 @@ export const listLovedItemsTool = defineMcpTool({
 })
 
 export const listLovedContactsTool = defineMcpTool({
-  name: 'list_loved_contacts',
+  name: CONTACTS_TOOL_NAME,
   title: 'People to share Loved with',
   description: 'The people the dom.cash user can share Loved things with: their connections, who shared a budget with them. '
     + 'The tools that share things take these usernames.',
   scope: 'loved_write',
   input: z.object({}),
-  run: async (_input, { event, user }) => {
-    const contacts = toUsernames(await listConnections(user.id, event))
-
-    return toolResult({ contacts: contacts.sort((first, second) => first.localeCompare(second)) })
-  },
+  run: async (_input, { event, user }) => toolResult({ contacts: await listContactNames(user.id, event) }),
 })
 
 export const addLovedItemTool = defineMcpTool({
@@ -109,7 +90,7 @@ export const addLovedItemTool = defineMcpTool({
     + 'Tags are kept in lower case without "#"; prefer the tags already in use that list_loved_items counts. '
     + 'Everyone who sees all of the user\'s Loved sees the new thing too.',
   scope: 'loved_write',
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+  annotations: ADD_ANNOTATIONS,
   input: z.object({
     title: lovedTitleSchema.describe('What the thing is'),
     url: linkSchema.optional(),
@@ -121,7 +102,7 @@ export const addLovedItemTool = defineMcpTool({
     const { userIds, unknownUsernames } = findUserIds(shareWith ?? [], shareWith ? await listConnections(user.id, event) : [])
 
     if (unknownUsernames.length > 0) {
-      return refuseUnknownPeople(unknownUsernames)
+      return refuseUnknownPeople(unknownUsernames, CONTACTS_TOOL_NAME)
     }
 
     return toolResult(toItemLine(await createLovedItem(user, { ...fields, sharedWithUserIds: userIds }, event), true))
@@ -157,7 +138,7 @@ export const updateLovedItemTool = defineMcpTool({
     const { userIds, unknownUsernames } = findUserIds(shareWith, [...connections, ...(item?.sharedWith ?? [])])
 
     if (item?.isOwner && unknownUsernames.length > 0) {
-      return refuseUnknownPeople(unknownUsernames)
+      return refuseUnknownPeople(unknownUsernames, CONTACTS_TOOL_NAME)
     }
 
     return toolResult(toItemLine(await updateLovedItem(user, id, { ...changes, sharedWithUserIds: userIds }, event), true))
@@ -195,7 +176,7 @@ export const shareAllLovedTool = defineMcpTool({
     const { userIds, unknownUsernames } = findUserIds(shareWith, [...connections, ...currentSharedWith])
 
     if (unknownUsernames.length > 0) {
-      return refuseUnknownPeople(unknownUsernames)
+      return refuseUnknownPeople(unknownUsernames, CONTACTS_TOOL_NAME)
     }
 
     return toolResult({ sharedAllWith: toUsernames(await updateLovedShares(user, userIds, event)) })

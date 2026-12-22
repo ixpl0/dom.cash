@@ -1,10 +1,11 @@
 import { z } from 'zod'
 
-export const MCP_SCOPES = ['budget', 'todo', 'docs', 'loved', 'loved_write'] as const
+export const MCP_SCOPES = ['budget', 'todo', 'docs', 'loved', 'todo_write', 'loved_write'] as const
 
 export const mcpScopeSchema = z.enum(MCP_SCOPES)
 
 export const MCP_WRITE_SCOPES: Readonly<Partial<Record<McpScope, McpScope>>> = {
+  todo_write: 'todo',
   loved_write: 'loved',
 }
 

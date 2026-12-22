@@ -15,10 +15,14 @@ const SCOPE_TOPICS: Readonly<Record<McpScope, string | null>> = {
   todo: 'tasks',
   docs: 'documents',
   loved: 'things the user loved and saved (products, recipes and more)',
+  todo_write: null,
   loved_write: null,
 }
 
-const LOVED_CHANGES_NOTE = 'Loved things can also be added, changed, deleted and shared; everything else is read-only.'
+const SCOPE_CHANGES: Readonly<Partial<Record<McpScope, string>>> = {
+  todo_write: 'Tasks can also be added, changed, completed, deleted and shared',
+  loved_write: 'Loved things can also be added, changed, deleted and shared',
+}
 
 const JSON_RPC_ERRORS = {
   invalidRequest: -32600,
@@ -94,11 +98,11 @@ const negotiateProtocolVersion = (requestedVersion: unknown): string =>
 
 const describeInstructions = (scopes: readonly McpScope[]): string => {
   const topics = scopes.flatMap(scope => SCOPE_TOPICS[scope] ?? []).join(', ')
-
+  const changes = scopes.flatMap(scope => SCOPE_CHANGES[scope] ?? [])
   const data = `the user's data in dom.cash, a personal finance app: ${topics}.`
 
-  return scopes.includes('loved_write')
-    ? `Access to ${data} ${LOVED_CHANGES_NOTE}`
+  return changes.length > 0
+    ? `Access to ${data} ${[...changes, 'everything else is read-only'].join('; ')}.`
     : `Read-only access to ${data}`
 }
 

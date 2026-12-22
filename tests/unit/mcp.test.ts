@@ -46,6 +46,16 @@ const createDatabaseWithUsers = async (): Promise<TestDatabase> => {
   return database
 }
 
+const connectOwnerWith = async (database: TestDatabase, people: readonly User[]): Promise<void> => {
+  await useDatabase(database.event).insert(budgetShare).values(people.map(person => ({
+    id: `budget-share-${person.id}`,
+    ownerId: person.id,
+    sharedWithId: owner.id,
+    access: 'read' as const,
+    createdAt: NOW,
+  })))
+}
+
 const createContext = (database: TestDatabase, viewer: User, scopes: McpScope[] = ALL_SCOPES): McpContext =>
   ({ event: database.event, user: viewer, scopes })
 
@@ -127,11 +137,12 @@ test('ping answers and an unknown method gets the method not found error', async
   })
 })
 
-test('tools/list shows the tools of the token scopes, read-only ones apart from the ones that change Loved', async () => {
+test('tools/list shows the tools of the token scopes, read-only ones apart from the ones that change data', async () => {
   const database = await createDatabaseWithUsers()
   const listTools = async (scopes: McpScope[]): Promise<ListedTool[]> =>
     (readResult(await sendRequest(database, 'tools/list', undefined, scopes)) as { tools: ListedTool[] }).tools
   const readOnly = { readOnlyHint: true, destructiveHint: false }
+  const adding = { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
   const changing = { readOnlyHint: false, destructiveHint: true, idempotentHint: true }
 
   const allTools = await listTools(ALL_SCOPES)
@@ -140,6 +151,11 @@ test('tools/list shows the tools of the token scopes, read-only ones apart from 
     'get_budget_summary',
     'get_budget_month',
     'list_tasks',
+    'list_task_contacts',
+    'add_task',
+    'update_task',
+    'complete_task',
+    'delete_task',
     'list_doc_folders',
     'search_documents',
     'list_loved_items',
@@ -156,11 +172,16 @@ test('tools/list shows the tools of the token scopes, read-only ones apart from 
     get_budget_summary: readOnly,
     get_budget_month: readOnly,
     list_tasks: readOnly,
+    list_task_contacts: readOnly,
+    add_task: adding,
+    update_task: changing,
+    complete_task: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    delete_task: changing,
     list_doc_folders: readOnly,
     search_documents: readOnly,
     list_loved_items: readOnly,
     list_loved_contacts: readOnly,
-    add_loved_item: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    add_loved_item: adding,
     update_loved_item: changing,
     delete_loved_item: changing,
     share_all_loved: changing,
@@ -171,15 +192,22 @@ test('tools/list shows the tools of the token scopes, read-only ones apart from 
   })
 })
 
-test('initialize says that a token which may change Loved changes nothing else', async () => {
+test('initialize names what the token may change and says that the rest is read-only', async () => {
   const database = await createDatabaseWithUsers()
-
-  const reply = await sendRequest(database, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }, ['todo', 'loved', 'loved_write'])
+  const readInstructions = async (scopes: McpScope[]): Promise<string> => {
+    const reply = await sendRequest(database, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }, scopes)
+    return (readResult(reply) as { instructions: string }).instructions
+  }
 
   assert.equal(
-    (readResult(reply) as { instructions: string }).instructions,
+    await readInstructions(['todo', 'loved', 'loved_write']),
     'Access to the user\'s data in dom.cash, a personal finance app: tasks, things the user loved and saved (products, recipes and more). '
     + 'Loved things can also be added, changed, deleted and shared; everything else is read-only.',
+  )
+  assert.equal(
+    await readInstructions(['todo', 'docs', 'loved', 'todo_write', 'loved_write']),
+    'Access to the user\'s data in dom.cash, a personal finance app: tasks, documents, things the user loved and saved (products, recipes and more). '
+    + 'Tasks can also be added, changed, completed, deleted and shared; Loved things can also be added, changed, deleted and shared; everything else is read-only.',
   )
 })
 
@@ -415,11 +443,11 @@ const createTasks = async (): Promise<TestDatabase> => {
 test('list_tasks gives the open tasks by planned date, including the shared ones', async () => {
   const database = await createTasks()
 
-  assert.deepEqual(await readToolData(database, owner, 'list_tasks'), {
+  assert.deepEqual(await readToolData(database, owner, 'list_tasks', {}, ['todo']), {
     count: 5,
     tasks: [
       { text: 'Fix car', plannedDate: '2026-08-01', owner: friend.username },
-      { text: 'Call mom', plannedDate: '2026-08-10T09:00', repeats: 'every week on Monday, Thursday' },
+      { text: 'Call mom', plannedDate: '2026-08-10', repeats: 'every week on Monday, Thursday' },
       { text: 'Pay rent', plannedDate: '2026-08-20' },
       { text: 'Купить ёлку', plannedDate: '2026-12-25' },
       { text: 'Buy milk' },
@@ -437,6 +465,207 @@ test('list_tasks filters by status and by every word of the query', async () => 
   assert.deepEqual(await readTexts({ query: 'CAR fix' }), ['Fix car'])
   assert.deepEqual(await readTexts({ query: 'елк' }), ['Купить ёлку'])
   assert.deepEqual(await readTexts({ query: 'secret' }), [])
+})
+
+const readTaskTexts = async (database: TestDatabase, viewer: User): Promise<string[]> =>
+  ((await readToolData(database, viewer, 'list_tasks')) as { tasks: Array<{ text: string }> }).tasks.map(({ text }) => text)
+
+const readStoredTask = (database: TestDatabase, id: string) =>
+  ({ ...database.sqlite.prepare('SELECT is_completed AS isCompleted, planned_date AS plannedDate, recurrence FROM todo WHERE id = ?').get(id) })
+
+test('list_tasks gives the ids only to a token that may change tasks', async () => {
+  const database = await createTasks()
+  const readIds = async (scopes: McpScope[]) =>
+    ((await readToolData(database, owner, 'list_tasks', { query: 'fix' }, scopes)) as { tasks: Array<{ id?: string }> }).tasks.map(({ id }) => id)
+
+  assert.deepEqual(await readIds(['todo', 'todo_write']), ['car'])
+  assert.deepEqual(await readIds(['todo', 'loved', 'loved_write']), [undefined])
+})
+
+test('the tools that change tasks need the permission to change them', async () => {
+  const database = await createTasks()
+
+  assert.deepEqual(await sendRequest(database, 'tools/call', { name: 'delete_task', arguments: { id: 'rent' } }, ['todo', 'loved', 'loved_write']), {
+    status: 200,
+    body: { jsonrpc: '2.0', id: 7, error: { code: -32602, message: 'Unknown tool: delete_task' } },
+  })
+})
+
+test('list_task_contacts names the connections in order', async () => {
+  const database = await createTasks()
+  await connectOwnerWith(database, [stranger, friend])
+
+  assert.deepEqual(await readToolData(database, owner, 'list_task_contacts'), { contacts: [friend.username, stranger.username] })
+})
+
+test('add_task saves a task with a day or without one', async () => {
+  const database = await createTasks()
+
+  const planned = (await readToolData(database, owner, 'add_task', { text: ' Buy bread ', plannedDate: '2026-08-16' })) as { id: string }
+  const undated = (await readToolData(database, owner, 'add_task', { text: 'Read a book' })) as { id: string }
+
+  assert.deepEqual(planned, { id: planned.id, text: 'Buy bread', plannedDate: '2026-08-16' })
+  assert.deepEqual(undated, { id: undated.id, text: 'Read a book' })
+  assert.deepEqual(readStoredTask(database, planned.id), { isCompleted: 0, plannedDate: '2026-08-16T00:00', recurrence: null })
+  assert.deepEqual(readStoredTask(database, undated.id), { isCompleted: 0, plannedDate: null, recurrence: null })
+})
+
+test('add_task starts a repeating task on the first day that fits and shares it with a connection', async () => {
+  const database = await createTasks()
+  await connectOwnerWith(database, [friend])
+
+  const added = (await readToolData(database, owner, 'add_task', {
+    text: 'Полить цветы',
+    plannedDate: '2026-08-15',
+    repeat: { type: 'weekdays', days: ['Thursday', 'Monday', 'Thursday'] },
+    shareWith: ['FRIEND@example.com'],
+  })) as { id: string }
+
+  assert.deepEqual(added, {
+    id: added.id,
+    text: 'Полить цветы',
+    plannedDate: '2026-08-17',
+    repeats: 'every week on Monday, Thursday',
+    sharedWith: [friend.username],
+  })
+  assert.deepEqual(readStoredTask(database, added.id), { isCompleted: 0, plannedDate: '2026-08-17T00:00', recurrence: '{"type":"weekdays","days":[1,4]}' })
+  assert.deepEqual(await readTaskTexts(database, friend), ['Fix car', 'Полить цветы'])
+})
+
+test('add_task refuses a repetition without a day, a day that does not exist and a person who is not a connection', async () => {
+  const database = await createTasks()
+  await connectOwnerWith(database, [friend])
+
+  assert.deepEqual(await callTool(database, owner, 'add_task', { text: 'Stretch', repeat: { type: 'interval', unit: 'day', value: 1 } }), {
+    isError: true,
+    text: 'A repeating task needs plannedDate, the day it starts from',
+  })
+  assert.deepEqual(await callTool(database, owner, 'add_task', { text: 'Stretch', plannedDate: '2026-02-30' }), {
+    isError: true,
+    text: 'Invalid arguments: plannedDate: Invalid ISO date',
+  })
+  assert.deepEqual(await callTool(database, owner, 'add_task', { text: 'Stretch', shareWith: [stranger.username, friend.username] }), {
+    isError: true,
+    text: `Not among the people the user can share with: ${stranger.username}. list_task_contacts names them.`,
+  })
+  assert.equal(await useDatabase(database.event).$count(todo), 8)
+})
+
+test('update_task changes only the given fields', async () => {
+  const database = await createTasks()
+
+  assert.deepEqual(await readToolData(database, owner, 'update_task', { id: 'mom', text: 'Позвонить маме' }), {
+    id: 'mom',
+    text: 'Позвонить маме',
+    plannedDate: '2026-08-10',
+    repeats: 'every week on Monday, Thursday',
+  })
+  assert.equal(readStoredTask(database, 'mom').plannedDate, '2026-08-10T09:00')
+  assert.deepEqual(await readToolData(database, owner, 'update_task', { id: 'rent', plannedDate: '2026-09-01' }), { id: 'rent', text: 'Pay rent', plannedDate: '2026-09-01' })
+  assert.deepEqual(await readToolData(database, owner, 'update_task', { id: 'rent', plannedDate: null }), { id: 'rent', text: 'Pay rent' })
+  assert.deepEqual(await callTool(database, owner, 'update_task', { id: 'rent' }), { isError: true, text: 'Nothing to change: give a field to change besides the id' })
+})
+
+test('update_task keeps a repeating task on a day that fits the repetition', async () => {
+  const database = await createTasks()
+  const needsDay = {
+    isError: true,
+    text: 'A repeating task needs plannedDate, the day it starts from. To remove the day, stop the repetition too with repeat: null',
+  }
+
+  assert.deepEqual(await readToolData(database, owner, 'update_task', { id: 'mom', plannedDate: '2026-08-18' }), {
+    id: 'mom',
+    text: 'Call mom',
+    plannedDate: '2026-08-20',
+    repeats: 'every week on Monday, Thursday',
+  })
+  assert.deepEqual(await readToolData(database, owner, 'update_task', { id: 'mom', repeat: { type: 'dayOfMonth', day: 5 } }), {
+    id: 'mom',
+    text: 'Call mom',
+    plannedDate: '2026-09-05',
+    repeats: 'every month on day 5',
+  })
+  assert.deepEqual(await callTool(database, owner, 'update_task', { id: 'mom', plannedDate: null }), needsDay)
+  assert.deepEqual(await readToolData(database, owner, 'update_task', { id: 'mom', repeat: null }), { id: 'mom', text: 'Call mom', plannedDate: '2026-09-05' })
+  assert.deepEqual(await callTool(database, owner, 'update_task', { id: 'milk', repeat: { type: 'interval', unit: 'week', value: 2 } }), needsDay)
+  assert.deepEqual(await readToolData(database, owner, 'update_task', { id: 'milk', plannedDate: '2026-08-16', repeat: { type: 'interval', unit: 'week', value: 2 } }), {
+    id: 'milk',
+    text: 'Buy milk',
+    plannedDate: '2026-08-16',
+    repeats: 'every 2 weeks',
+  })
+  assert.deepEqual(await readToolData(database, owner, 'update_task', { id: 'milk', plannedDate: null, repeat: null }), { id: 'milk', text: 'Buy milk' })
+})
+
+test('update_task lets a participant change the task, and only its owner changes who sees it', async () => {
+  const database = await createTasks()
+  await connectOwnerWith(database, [friend])
+
+  assert.deepEqual(await readToolData(database, owner, 'update_task', { id: 'car', text: 'Fix the car' }), {
+    id: 'car',
+    text: 'Fix the car',
+    plannedDate: '2026-08-01',
+    owner: friend.username,
+  })
+  assert.deepEqual(await callTool(database, owner, 'update_task', { id: 'car', shareWith: [] }), { isError: true, text: 'cannot_modify_share_as_non_owner' })
+  assert.deepEqual(await readToolData(database, friend, 'update_task', { id: 'car', shareWith: [owner.username] }), {
+    id: 'car',
+    text: 'Fix the car',
+    plannedDate: '2026-08-01',
+    sharedWith: [owner.username],
+  })
+  assert.deepEqual(await readToolData(database, owner, 'update_task', { id: 'milk', shareWith: [friend.username.toUpperCase()] }), {
+    id: 'milk',
+    text: 'Buy milk',
+    sharedWith: [friend.username],
+  })
+  assert.deepEqual(await readTaskTexts(database, friend), ['Fix the car', 'Buy milk'])
+  assert.deepEqual(await callTool(database, owner, 'update_task', { id: 'milk', shareWith: [stranger.username] }), {
+    isError: true,
+    text: `Not among the people the user can share with: ${stranger.username}. list_task_contacts names them.`,
+  })
+  assert.deepEqual(await readToolData(database, owner, 'update_task', { id: 'milk', shareWith: [] }), { id: 'milk', text: 'Buy milk' })
+  assert.deepEqual(await callTool(database, stranger, 'update_task', { id: 'milk', text: 'Mine' }), { isError: true, text: 'insufficient_permissions_view' })
+  assert.deepEqual(await callTool(database, owner, 'update_task', { id: 'missing', text: 'Mine' }), { isError: true, text: 'todo_not_found' })
+})
+
+test('complete_task marks a task as done and opens it again', async () => {
+  const database = await createTasks()
+  const completed = { id: 'rent', text: 'Pay rent', plannedDate: '2026-08-20', completed: true }
+
+  assert.deepEqual(await readToolData(database, owner, 'complete_task', { id: 'rent', plannedDate: '2026-08-20' }), completed)
+  assert.deepEqual(await readToolData(database, owner, 'complete_task', { id: 'rent', plannedDate: '2026-08-20' }), completed)
+  assert.deepEqual(await readToolData(database, owner, 'complete_task', { id: 'rent', completed: false }), { id: 'rent', text: 'Pay rent', plannedDate: '2026-08-20' })
+  assert.deepEqual(await readToolData(database, owner, 'complete_task', { id: 'milk' }), { id: 'milk', text: 'Buy milk', completed: true })
+})
+
+test('complete_task moves a repeating task once, however many times the call is repeated', async () => {
+  const database = await createTasks()
+
+  assert.deepEqual(await callTool(database, owner, 'complete_task', { id: 'mom' }), {
+    isError: true,
+    text: 'The task was not completed: its plannedDate is 2026-08-10 now, not empty. A repeating task that was completed already has moved to its next day.',
+  })
+  assert.deepEqual(await readToolData(database, owner, 'complete_task', { id: 'mom', plannedDate: '2026-08-10' }), {
+    id: 'mom',
+    text: 'Call mom',
+    plannedDate: '2026-08-13',
+    repeats: 'every week on Monday, Thursday',
+  })
+  assert.deepEqual(await callTool(database, owner, 'complete_task', { id: 'mom', plannedDate: '2026-08-10' }), {
+    isError: true,
+    text: 'The task was not completed: its plannedDate is 2026-08-13 now, not 2026-08-10. A repeating task that was completed already has moved to its next day.',
+  })
+  assert.deepEqual(readStoredTask(database, 'mom'), { isCompleted: 0, plannedDate: '2026-08-13T00:00', recurrence: '{"type":"weekdays","days":[4,1]}' })
+})
+
+test('delete_task deletes a task for everyone who sees it', async () => {
+  const database = await createTasks()
+
+  assert.deepEqual(await callTool(database, stranger, 'delete_task', { id: 'car' }), { isError: true, text: 'insufficient_permissions_delete' })
+  assert.deepEqual(await readToolData(database, owner, 'delete_task', { id: 'car' }), { deleted: true })
+  assert.deepEqual(await callTool(database, owner, 'delete_task', { id: 'car' }), { isError: true, text: 'todo_not_found' })
+  assert.deepEqual(await readTaskTexts(database, friend), [])
 })
 
 const createDocs = async (): Promise<TestDatabase> => {
@@ -550,16 +779,6 @@ test('list_loved_items filters by tag and by every word of the query', async () 
   assert.deepEqual(await readTitles({ tag: 'рецепт', query: 'secret' }), [])
   assert.deepEqual(await readTitles({ tag: 'нет такой' }), [])
 })
-
-const connectOwnerWith = async (database: TestDatabase, people: readonly User[]): Promise<void> => {
-  await useDatabase(database.event).insert(budgetShare).values(people.map(person => ({
-    id: `budget-share-${person.id}`,
-    ownerId: person.id,
-    sharedWithId: owner.id,
-    access: 'read' as const,
-    createdAt: NOW,
-  })))
-}
 
 const readLovedTitles = async (database: TestDatabase, viewer: User): Promise<string[]> =>
   ((await readToolData(database, viewer, 'list_loved_items')) as { items: Array<{ title: string }> }).items.map(({ title }) => title)

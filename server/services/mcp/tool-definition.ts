@@ -41,6 +41,10 @@ interface McpToolDefinition<T extends z.ZodType> {
   run: (input: z.infer<T>, context: McpContext) => Promise<McpToolResult>
 }
 
+export const ADD_ANNOTATIONS: McpToolAnnotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
+
+export const CHANGE_ANNOTATIONS: McpToolAnnotations = { readOnlyHint: false, destructiveHint: true, idempotentHint: true }
+
 const READ_ONLY_ANNOTATIONS: McpToolAnnotations = { readOnlyHint: true, destructiveHint: false }
 
 const SERVER_ERRORS_PREFIX = 'serverErrors.'

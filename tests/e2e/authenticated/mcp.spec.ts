@@ -62,6 +62,21 @@ const callMcp = (request: APIRequestContext, accessToken: string | null, method:
     data: { jsonrpc: '2.0', id: 1, method, params },
   })
 
+const exchangeCode = async (request: APIRequestContext, clientId: string, verifier: string, code: string): Promise<TokenResponse> => {
+  const response = await request.post('/oauth/token', {
+    form: { grant_type: 'authorization_code', code, redirect_uri: CALLBACK, client_id: clientId, code_verifier: verifier, resource: MCP_URL },
+  })
+  expect(response.status()).toBe(200)
+  return response.json()
+}
+
+const callTool = async (request: APIRequestContext, accessToken: string, name: string, args: Record<string, unknown> = {}): Promise<unknown> => {
+  const response = await callMcp(request, accessToken, 'tools/call', { name, arguments: args })
+  const { result } = await response.json() as { result: { content: Array<{ text: string }>, isError?: boolean } }
+  expect(result.isError, result.content[0]?.text).toBeUndefined()
+  return JSON.parse(result.content[0]?.text ?? '')
+}
+
 test.describe('Claude access', () => {
   test.beforeEach(async ({ request }) => {
     await cleanupUserData(request)
@@ -98,19 +113,13 @@ test.describe('Claude access', () => {
     expect(callback.searchParams.get('state')).toBe(STATE)
     const code = callback.searchParams.get('code') ?? ''
 
-    const tokenResponse = await request.post('/oauth/token', {
-      form: { grant_type: 'authorization_code', code, redirect_uri: CALLBACK, client_id: clientId, code_verifier: verifier, resource: MCP_URL },
-    })
-    expect(tokenResponse.status()).toBe(200)
-    const tokens = await tokenResponse.json() as TokenResponse
+    const tokens = await exchangeCode(request, clientId, verifier, code)
     expect(tokens.scope).toBe('budget todo')
 
     const toolsResponse = await callMcp(request, tokens.access_token, 'tools/list')
     const { result: { tools } } = await toolsResponse.json() as { result: { tools: Array<{ name: string }> } }
     expect(tools.map(({ name }) => name)).toEqual(['get_budget_summary', 'get_budget_month', 'list_tasks'])
-    const tasksResponse = await callMcp(request, tokens.access_token, 'tools/call', { name: 'list_tasks', arguments: {} })
-    const { result } = await tasksResponse.json() as { result: { content: Array<{ text: string }> } }
-    expect(JSON.parse(result.content[0]?.text ?? '')).toEqual({ count: 1, tasks: [{ text: 'Ask Claude about me', plannedDate: '2099-01-01T00:00' }] })
+    expect(await callTool(request, tokens.access_token, 'list_tasks')).toEqual({ count: 1, tasks: [{ text: 'Ask Claude about me', plannedDate: '2099-01-01' }] })
 
     const refreshResponse = await request.post('/oauth/token', {
       form: { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: clientId, resource: MCP_URL },
@@ -165,24 +174,52 @@ test.describe('Claude access', () => {
     await page.getByTestId('oauth-allow-btn').click()
     const code = (await waitForCallback(page)).searchParams.get('code') ?? ''
 
-    const tokenResponse = await request.post('/oauth/token', {
-      form: { grant_type: 'authorization_code', code, redirect_uri: CALLBACK, client_id: clientId, code_verifier: verifier, resource: MCP_URL },
-    })
-    expect(tokenResponse.status()).toBe(200)
-    const tokens = await tokenResponse.json() as TokenResponse
+    const tokens = await exchangeCode(request, clientId, verifier, code)
     expect(tokens.scope).toBe('loved loved_write')
 
-    const addResponse = await callMcp(request, tokens.access_token, 'tools/call', {
-      name: 'add_loved_item',
-      arguments: { title: 'Pollock with garlic', url: 'example.com/fish', tags: ['#Recipe'] },
-    })
-    const { result } = await addResponse.json() as { result: { content: Array<{ text: string }>, isError?: boolean } }
-    expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]?.text ?? '')).toMatchObject({ title: 'Pollock with garlic', url: 'https://example.com/fish', tags: ['recipe'] })
+    const savedThing = await callTool(request, tokens.access_token, 'add_loved_item', { title: 'Pollock with garlic', url: 'example.com/fish', tags: ['#Recipe'] })
+    expect(savedThing).toMatchObject({ title: 'Pollock with garlic', url: 'https://example.com/fish', tags: ['recipe'] })
 
     const lovedResponse = await request.get('/api/loved')
     const { items } = await lovedResponse.json() as { items: Array<{ title: string }> }
     expect(items.map(({ title }) => title)).toEqual(['Pollock with garlic'])
+  })
+
+  test('changing tasks is allowed apart from changing Loved and lets Claude add, complete and delete a task', async ({ page, request }) => {
+    const clientId = await registerClaude(request)
+    const verifier = createVerifier()
+    await catchClaudeCallback(page)
+    await page.goto(buildAuthorizeUrl(clientId, verifier, 'todo loved todo_write loved_write'))
+    await waitForHydration(page)
+
+    const writeScope = page.getByTestId('oauth-scope-todo_write')
+    await expect(writeScope).not.toBeChecked()
+    await writeScope.check()
+    await expect(page.getByTestId('oauth-scope-loved_write')).not.toBeChecked()
+    await page.getByTestId('oauth-allow-btn').click()
+    const code = (await waitForCallback(page)).searchParams.get('code') ?? ''
+    const tokens = await exchangeCode(request, clientId, verifier, code)
+    expect(tokens.scope).toBe('todo loved todo_write')
+
+    const added = await callTool(request, tokens.access_token, 'add_task', {
+      text: 'Water the plants',
+      plannedDate: '2099-01-01',
+      repeat: { type: 'weekdays', days: ['Monday'] },
+    }) as { id: string }
+    expect(added).toEqual({ id: added.id, text: 'Water the plants', plannedDate: '2099-01-05', repeats: 'every week on Monday' })
+
+    await page.goto('/todo')
+    await waitForHydration(page)
+    const card = page.getByTestId('todo-card')
+    await expect(card.getByTestId('todo-card-content')).toHaveText('Water the plants')
+    await expect(card.getByTestId('todo-card-recurrence-badge')).toBeVisible()
+
+    expect(await callTool(request, tokens.access_token, 'complete_task', { id: added.id, plannedDate: '2099-01-05' })).toMatchObject({ plannedDate: '2099-01-12' })
+    expect(await callTool(request, tokens.access_token, 'delete_task', { id: added.id })).toEqual({ deleted: true })
+    await page.reload()
+    await waitForHydration(page)
+    await expect(page.getByTestId('todo-add-button')).toBeVisible()
+    await expect(card).toHaveCount(0)
   })
 
   test('a denied request sends Claude an error and no code', async ({ page, request }) => {

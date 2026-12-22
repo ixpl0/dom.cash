@@ -42,7 +42,7 @@
             class="text-sm text-base-content/70"
             data-testid="oauth-access-note"
           >
-            {{ hasWriteScope ? t('oauth.canChangeLoved') : t('oauth.readOnly') }}
+            {{ hasWriteScope ? t('oauth.canChange') : t('oauth.readOnly') }}
           </p>
           <p
             class="text-sm text-base-content/70"

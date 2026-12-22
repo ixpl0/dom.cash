@@ -8,7 +8,14 @@ import {
   shareAllLovedTool,
   updateLovedItemTool,
 } from '~~/server/services/mcp/loved-tools'
-import { listTasksTool } from '~~/server/services/mcp/todo-tools'
+import {
+  addTaskTool,
+  completeTaskTool,
+  deleteTaskTool,
+  listTaskContactsTool,
+  listTasksTool,
+  updateTaskTool,
+} from '~~/server/services/mcp/todo-tools'
 import type { McpTool } from '~~/server/services/mcp/tool-definition'
 import type { McpScope } from '~~/shared/schemas/mcp'
 
@@ -16,6 +23,11 @@ const MCP_TOOLS: readonly McpTool[] = [
   getBudgetSummaryTool,
   getBudgetMonthTool,
   listTasksTool,
+  listTaskContactsTool,
+  addTaskTool,
+  updateTaskTool,
+  completeTaskTool,
+  deleteTaskTool,
   listDocFoldersTool,
   searchDocumentsTool,
   listLovedItemsTool,

@@ -951,7 +951,7 @@ export default {
 
   mcp: {
     title: 'Claude access',
-    description: 'Add dom.cash to Claude as a connector: Claude will read your budget, tasks, documents and loved things and, if you allow it, change Loved. It works in chats, in Claude Code and on the phone.',
+    description: 'Add dom.cash to Claude as a connector: Claude will read your budget, tasks, documents and loved things and, if you allow it, change tasks and Loved. It works in chats, in Claude Code and on the phone.',
     steps: {
       open: 'In Claude, open Customize → Connectors and choose «Add custom connector».',
       paste: 'Paste this address:',
@@ -966,6 +966,7 @@ export default {
       todo: 'Tasks',
       docs: 'Docs',
       loved: 'Loved',
+      todo_write: 'Changing tasks',
       loved_write: 'Changing Loved',
     },
     connectionsTitle: 'Connected',
@@ -986,10 +987,11 @@ export default {
     scopesLabel: 'Allow reading:',
     writeScopesLabel: 'Allow changing:',
     writeScopes: {
+      todo_write: 'Tasks: add, edit, complete, delete and share',
       loved_write: 'Loved: add, edit, delete and share things',
     },
     readOnly: 'Read only: Claude cannot change anything in dom.cash.',
-    canChangeLoved: 'Claude will be able to add, edit and delete things in Loved and share them. Everything else stays read only.',
+    canChange: 'Claude will be able to change only what is ticked under «Allow changing». Everything else stays read only.',
     returnTo: 'After that you will go back to {host}',
     allow: 'Allow',
     deny: 'Deny',
