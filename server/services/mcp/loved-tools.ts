@@ -1,8 +1,10 @@
 import { z } from 'zod'
 import { listConnections } from '~~/server/services/connections'
 import { createLovedItem, deleteLovedItem, listLovedItems, listLovedShares, updateLovedItem, updateLovedShares } from '~~/server/services/loved'
+import { createDeletedIdSchema, describeTrash, ERASE_ON_SITE_TEXT, RESTORE_ANNOTATIONS, toDeletionLine } from '~~/server/services/mcp/deletion'
 import { createShareWithSchema, findUserIds, listContactNames, refuseUnknownPeople, toUsernames } from '~~/server/services/mcp/sharing'
 import { ADD_ANNOTATIONS, CHANGE_ANNOTATIONS, defineMcpTool, toolError, toolResult } from '~~/server/services/mcp/tool-definition'
+import { listDeletedLovedItems, restoreLovedItem } from '~~/server/services/trash/loved'
 import {
   LOVED_MAX_SHARED_USERS,
   LOVED_TAG_MAX_LENGTH,
@@ -21,6 +23,10 @@ const MAX_ITEMS = 200
 const ITEM_ID_MAX_LENGTH = 100
 
 const CONTACTS_TOOL_NAME = 'list_loved_contacts'
+
+const DELETED_TOOL_NAME = 'list_deleted_loved_items'
+
+const RESTORE_TOOL_NAME = 'restore_loved_item'
 
 const itemIdSchema = z.string().trim().min(1).max(ITEM_ID_MAX_LENGTH).describe('The id of the thing from list_loved_items')
 
@@ -148,7 +154,7 @@ export const updateLovedItemTool = defineMcpTool({
 export const deleteLovedItemTool = defineMcpTool({
   name: 'delete_loved_item',
   title: 'Delete a loved thing',
-  description: 'Deletes a thing from Loved for its owner and everyone it is shared with. It cannot be undone.',
+  description: `Deletes a thing from Loved for its owner and everyone it is shared with. ${describeTrash(RESTORE_TOOL_NAME)}.`,
   scope: 'loved_write',
   annotations: CHANGE_ANNOTATIONS,
   input: z.object({
@@ -158,6 +164,40 @@ export const deleteLovedItemTool = defineMcpTool({
     await deleteLovedItem(user, id, event)
 
     return toolResult({ deleted: true })
+  },
+})
+
+export const listDeletedLovedItemsTool = defineMcpTool({
+  name: DELETED_TOOL_NAME,
+  title: 'Deleted loved things',
+  description: `The things deleted from Loved that ${RESTORE_TOOL_NAME} can bring back, including the ones shared with the user. `
+    + `The latest deletion comes first. ${ERASE_ON_SITE_TEXT}`,
+  scope: 'loved_write',
+  input: z.object({}),
+  run: async (_input, { event, user }) => {
+    const items = await listDeletedLovedItems(user.id, event)
+
+    return toolResult({
+      count: items.length,
+      items: items.slice(0, MAX_ITEMS).map(item => ({ id: item.id, title: item.title, ...toDeletionLine(item) })),
+      ...(items.length > MAX_ITEMS ? { truncated: true } : {}),
+    })
+  },
+})
+
+export const restoreLovedItemTool = defineMcpTool({
+  name: RESTORE_TOOL_NAME,
+  title: 'Restore a deleted loved thing',
+  description: 'Brings a thing deleted from Loved back as it was, for everyone who had it.',
+  scope: 'loved_write',
+  annotations: RESTORE_ANNOTATIONS,
+  input: z.object({
+    id: createDeletedIdSchema(DELETED_TOOL_NAME),
+  }),
+  run: async ({ id }, { event, user }) => {
+    await restoreLovedItem(user, id, event)
+
+    return toolResult({ restored: true })
   },
 })
 

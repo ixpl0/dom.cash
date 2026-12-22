@@ -1,7 +1,8 @@
-import { and, asc, eq, inArray, or } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm'
 import { createError, type H3Event } from 'h3'
-import { useDatabase } from '~~/server/db'
+import { useDatabase, type Database } from '~~/server/db'
 import { docDocument, docFolder, docFolderShare, docImage, user, type DocDocumentRow, type DocFolder, type DocImageRow } from '~~/server/db/schema'
+import { isKept } from '~~/server/services/trash/common'
 import type { DocParticipant } from '~~/shared/types/docs'
 import { ERROR_KEYS } from '~~/shared/utils/shared/error-keys'
 
@@ -25,14 +26,14 @@ export interface ReadableDocImage {
   folderId: string
 }
 
-type Database = ReturnType<typeof useDatabase>
-
-export const isFolderVisibleTo = (db: Database, viewerId: string) => or(
+export const canAccessFolder = (db: Database, viewerId: string) => or(
   eq(docFolder.userId, viewerId),
   inArray(docFolder.id, db.select({ folderId: docFolderShare.folderId }).from(docFolderShare).where(eq(docFolderShare.sharedWithId, viewerId))),
 )
 
-const listSharedWith = (db: Database, folderId: string): Promise<DocParticipant[]> =>
+export const isFolderVisibleTo = (db: Database, viewerId: string) => and(isNull(docFolder.deletedAt), canAccessFolder(db, viewerId))
+
+export const listSharedWith = (db: Database, folderId: string): Promise<DocParticipant[]> =>
   db
     .select({ id: user.id, username: user.username })
     .from(docFolderShare)
@@ -62,7 +63,7 @@ export const getFolderAccess = async (folderId: string, viewerId: string, event:
     .select({ folderRow: docFolder, ownerUsername: user.username })
     .from(docFolder)
     .innerJoin(user, eq(docFolder.userId, user.id))
-    .where(eq(docFolder.id, folderId))
+    .where(and(eq(docFolder.id, folderId), isNull(docFolder.deletedAt)))
     .limit(1)
 
   if (!found) {
@@ -85,7 +86,7 @@ export const getDocumentAccess = async (documentId: string, viewerId: string, ev
     .from(docDocument)
     .innerJoin(docFolder, eq(docDocument.folderId, docFolder.id))
     .innerJoin(user, eq(docFolder.userId, user.id))
-    .where(eq(docDocument.id, documentId))
+    .where(and(eq(docDocument.id, documentId), isNull(docDocument.deletedAt), isNull(docFolder.deletedAt)))
     .limit(1)
 
   if (!found) {
@@ -109,7 +110,7 @@ export const getImageAccess = async (imageId: string, viewerId: string, event: H
     .innerJoin(docDocument, eq(docImage.documentId, docDocument.id))
     .innerJoin(docFolder, eq(docDocument.folderId, docFolder.id))
     .innerJoin(user, eq(docFolder.userId, user.id))
-    .where(eq(docImage.id, imageId))
+    .where(and(eq(docImage.id, imageId), isNull(docImage.deletedAt), isNull(docDocument.deletedAt), isNull(docFolder.deletedAt)))
     .limit(1)
 
   if (!found) {
@@ -132,7 +133,13 @@ export const findReadableImage = async (imageId: string, viewerId: string, event
     .from(docImage)
     .innerJoin(docDocument, eq(docImage.documentId, docDocument.id))
     .innerJoin(docFolder, eq(docDocument.folderId, docFolder.id))
-    .where(and(eq(docImage.id, imageId), isFolderVisibleTo(db, viewerId)))
+    .where(and(
+      eq(docImage.id, imageId),
+      canAccessFolder(db, viewerId),
+      isKept(docImage.deletedAt),
+      isKept(docDocument.deletedAt),
+      isKept(docFolder.deletedAt),
+    ))
     .limit(1)
 
   if (!found) {

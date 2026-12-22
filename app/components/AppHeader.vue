@@ -134,6 +134,18 @@
             </NuxtLink>
           </li>
           <li>
+            <NuxtLink
+              to="/trash"
+              data-testid="trash-btn"
+            >
+              <Icon
+                name="heroicons:trash"
+                size="16"
+              />
+              {{ t('header.trash') }}
+            </NuxtLink>
+          </li>
+          <li>
             <button
               data-testid="mcp-btn"
               @click="openMcpModal"
@@ -294,6 +306,18 @@
               />
               <span>{{ user?.username }}</span>
             </div>
+            <li>
+              <NuxtLink
+                to="/trash"
+                data-testid="mobile-trash-btn"
+              >
+                <Icon
+                  name="heroicons:trash"
+                  size="16"
+                />
+                {{ t('header.trash') }}
+              </NuxtLink>
+            </li>
             <li>
               <button
                 data-testid="mobile-mcp-btn"

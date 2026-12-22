@@ -144,6 +144,7 @@ test('tools/list shows the tools of the token scopes, read-only ones apart from 
   const readOnly = { readOnlyHint: true, destructiveHint: false }
   const adding = { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
   const changing = { readOnlyHint: false, destructiveHint: true, idempotentHint: true }
+  const repeatable = { readOnlyHint: false, destructiveHint: false, idempotentHint: true }
 
   const allTools = await listTools(ALL_SCOPES)
 
@@ -157,6 +158,8 @@ test('tools/list shows the tools of the token scopes, read-only ones apart from 
     'update_task',
     'complete_task',
     'delete_task',
+    'list_deleted_tasks',
+    'restore_task',
     'list_doc_folders',
     'search_documents',
     'list_loved_items',
@@ -164,6 +167,8 @@ test('tools/list shows the tools of the token scopes, read-only ones apart from 
     'add_loved_item',
     'update_loved_item',
     'delete_loved_item',
+    'list_deleted_loved_items',
+    'restore_loved_item',
     'share_all_loved',
   ])
   assert.deepEqual((await listTools(['todo'])).map(({ name }) => name), ['list_tasks'])
@@ -177,8 +182,10 @@ test('tools/list shows the tools of the token scopes, read-only ones apart from 
     list_task_contacts: readOnly,
     add_task: adding,
     update_task: changing,
-    complete_task: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    complete_task: repeatable,
     delete_task: changing,
+    list_deleted_tasks: readOnly,
+    restore_task: repeatable,
     list_doc_folders: readOnly,
     search_documents: readOnly,
     list_loved_items: readOnly,
@@ -186,6 +193,8 @@ test('tools/list shows the tools of the token scopes, read-only ones apart from 
     add_loved_item: adding,
     update_loved_item: changing,
     delete_loved_item: changing,
+    list_deleted_loved_items: readOnly,
+    restore_loved_item: repeatable,
     share_all_loved: changing,
   })
   allTools.forEach(({ name, inputSchema }) => {
@@ -204,12 +213,13 @@ test('initialize names what the token may change and says that the rest is read-
   assert.equal(
     await readInstructions(['todo', 'loved', 'loved_write']),
     'Access to the user\'s data in dom.cash, a personal finance app: tasks, things the user loved and saved (products, recipes and more). '
-    + 'Loved things can also be added, changed, deleted and shared; everything else is read-only.',
+    + 'Loved things can also be added, changed, shared, deleted and restored; everything else is read-only.',
   )
   assert.equal(
     await readInstructions(['todo', 'docs', 'loved', 'todo_write', 'loved_write']),
     'Access to the user\'s data in dom.cash, a personal finance app: tasks, documents, things the user loved and saved (products, recipes and more). '
-    + 'Tasks can also be added, changed, completed, deleted and shared; Loved things can also be added, changed, deleted and shared; everything else is read-only.',
+    + 'Tasks can also be added, changed, completed, shared, deleted and restored; '
+    + 'Loved things can also be added, changed, shared, deleted and restored; everything else is read-only.',
   )
 })
 
@@ -841,6 +851,31 @@ test('delete_task deletes a task for everyone who sees it', async () => {
   assert.deepEqual(await readTaskTexts(database, friend), [])
 })
 
+test('restore_task brings a deleted task back for everyone who had it', async (context) => {
+  pinClock(context)
+  const database = await createTasks()
+  const tasksBefore = await readToolData(database, owner, 'list_tasks')
+  assert.deepEqual(await readToolData(database, owner, 'list_deleted_tasks'), { count: 0, tasks: [] })
+  await readToolData(database, owner, 'delete_task', { id: 'mom' })
+  context.mock.timers.tick(1)
+  await readToolData(database, friend, 'delete_task', { id: 'car' })
+
+  assert.deepEqual(await readToolData(database, owner, 'list_deleted_tasks'), {
+    count: 2,
+    tasks: [
+      { id: 'car', text: 'Fix car', deletedOn: '2026-08-15', deletedBy: friend.username, owner: friend.username },
+      { id: 'mom', text: 'Call mom', deletedOn: '2026-08-15' },
+    ],
+  })
+  assert.deepEqual(await readToolData(database, stranger, 'list_deleted_tasks'), { count: 0, tasks: [] })
+  assert.deepEqual(await callTool(database, stranger, 'restore_task', { id: 'car' }), { isError: true, text: 'trash_item_not_found' })
+  assert.deepEqual(await readToolData(database, owner, 'restore_task', { id: 'car' }), { restored: true })
+  assert.deepEqual(await readToolData(database, owner, 'restore_task', { id: 'mom' }), { restored: true })
+  assert.deepEqual(await callTool(database, owner, 'restore_task', { id: 'mom' }), { isError: true, text: 'trash_item_not_found' })
+  assert.deepEqual(await readToolData(database, owner, 'list_tasks'), tasksBefore)
+  assert.deepEqual(await readTaskTexts(database, friend), ['Fix car'])
+})
+
 const createDocs = async (): Promise<TestDatabase> => {
   const database = await createDatabaseWithUsers()
   const db = useDatabase(database.event)
@@ -859,6 +894,18 @@ const createDocs = async (): Promise<TestDatabase> => {
   ])
   return database
 }
+
+test('Claude does not see deleted folders and documents', async () => {
+  const database = await createDocs()
+  database.sqlite.prepare('UPDATE doc_document SET deleted_at = ? WHERE id = ?').run(NOW.getTime(), 'policy')
+  database.sqlite.prepare('UPDATE doc_folder SET deleted_at = ? WHERE id = ?').run(NOW.getTime(), 'car')
+
+  const readTitles = async (query: string): Promise<string[]> =>
+    ((await readToolData(database, owner, 'search_documents', { query })) as { documents: Array<{ title: string }> }).documents.map(({ title }) => title)
+
+  assert.deepEqual(await readToolData(database, owner, 'list_doc_folders'), { folders: [{ name: 'Маша', documents: ['Паспорт'] }] })
+  assert.deepEqual([await readTitles('номер'), await readTitles('VIN')], [['Паспорт'], []])
+})
 
 test('list_doc_folders gives the visible folders with the titles of their documents', async () => {
   const database = await createDocs()
@@ -1061,6 +1108,26 @@ test('delete_loved_item deletes a thing for everyone who sees it', async () => {
   assert.deepEqual(await readToolData(database, owner, 'delete_loved_item', { id: 'wine' }), { deleted: true })
   assert.deepEqual(await callTool(database, owner, 'delete_loved_item', { id: 'wine' }), { isError: true, text: 'loved_item_not_found' })
   assert.deepEqual(await readLovedTitles(database, friend), [])
+})
+
+test('restore_loved_item brings a deleted thing back for everyone who had it', async (context) => {
+  pinClock(context)
+  const database = await createLovedItems()
+  const itemsBefore = await readToolData(database, owner, 'list_loved_items')
+  await readToolData(database, owner, 'delete_loved_item', { id: 'wine' })
+
+  assert.deepEqual(await readToolData(database, owner, 'list_deleted_loved_items'), {
+    count: 1,
+    items: [{ id: 'wine', title: 'Chianti Classico', deletedOn: '2026-08-15', owner: friend.username }],
+  })
+  assert.deepEqual(await readToolData(database, friend, 'list_deleted_loved_items'), {
+    count: 1,
+    items: [{ id: 'wine', title: 'Chianti Classico', deletedOn: '2026-08-15', deletedBy: owner.username }],
+  })
+  assert.deepEqual(await callTool(database, stranger, 'restore_loved_item', { id: 'wine' }), { isError: true, text: 'trash_item_not_found' })
+  assert.deepEqual(await readToolData(database, friend, 'restore_loved_item', { id: 'wine' }), { restored: true })
+  assert.deepEqual(await readToolData(database, owner, 'list_loved_items'), itemsBefore)
+  assert.deepEqual(await readLovedTitles(database, friend), ['Chianti Classico'])
 })
 
 test('share_all_loved shares all of Loved with a connection and an empty list stops it', async () => {

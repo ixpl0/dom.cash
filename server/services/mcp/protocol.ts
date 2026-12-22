@@ -20,8 +20,8 @@ const SCOPE_TOPICS: Readonly<Record<McpScope, string | null>> = {
 }
 
 const SCOPE_CHANGES: Readonly<Partial<Record<McpScope, string>>> = {
-  todo_write: 'Tasks can also be added, changed, completed, deleted and shared',
-  loved_write: 'Loved things can also be added, changed, deleted and shared',
+  todo_write: 'Tasks can also be added, changed, completed, shared, deleted and restored',
+  loved_write: 'Loved things can also be added, changed, shared, deleted and restored',
 }
 
 const JSON_RPC_ERRORS = {

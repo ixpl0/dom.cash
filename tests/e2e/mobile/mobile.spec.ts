@@ -2,6 +2,7 @@ import { test, expect } from '../fixtures'
 import { cleanupUserData, registerUser } from '../helpers/auth'
 import { pressBrowserBack } from '../helpers/back-navigation'
 import { initBudget } from '../helpers/budget-setup'
+import { returnDeletedItem } from '../helpers/confirmation'
 import { createDocumentThroughApi, createFolderThroughApi, uploadImageThroughApi } from '../helpers/docs'
 import { createTestEmail } from '../helpers/users'
 import { waitForHydration } from '../helpers/wait-for-hydration'
@@ -90,6 +91,40 @@ test.describe('Mobile layout', () => {
     await expect(viewer.getByTestId('docs-photo-viewer-image')).toBeVisible()
     await viewer.getByTestId('docs-photo-viewer-close').click()
     await expect(viewer).not.toBeVisible()
+  })
+
+  test('opens the trash from the mobile menu, where long texts fit the screen', async ({ page, request }) => {
+    const longText = 'Averyveryverylongwordwithoutasinglespace'.repeat(4)
+    const response = await request.post('/api/todo', { data: { content: longText } })
+    expect(response.ok()).toBe(true)
+    const { id } = await response.json() as { id: string }
+    expect((await request.delete(`/api/todo/${id}`)).ok()).toBe(true)
+
+    await page.goto('/budget')
+    await waitForHydration(page)
+    await page.getByTestId('mobile-menu-btn').click()
+    await page.getByTestId('mobile-trash-btn').click()
+    await page.waitForURL('/trash')
+
+    const item = page.getByTestId('trash-item')
+    await expect(item.getByTestId('trash-item-title')).toHaveText(longText)
+    await expect(item.getByTestId('trash-item-restore')).toBeInViewport({ ratio: 1 })
+    await expect(item.getByTestId('trash-item-erase')).toBeInViewport({ ratio: 1 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  })
+
+  test('returns a deleted task with the button in the message', async ({ page, request }) => {
+    expect((await request.post('/api/todo', { data: { content: 'Buy milk' } })).ok()).toBe(true)
+    await page.goto('/todo')
+    await waitForHydration(page)
+
+    const card = page.getByTestId('todo-card').filter({ hasText: 'Buy milk' })
+    await card.getByTestId('todo-card-delete-button').click()
+    await expect(card).toHaveCount(0)
+    await expect(page.getByTestId('toast-action')).toBeInViewport({ ratio: 1 })
+
+    await returnDeletedItem(page)
+    await expect(card).toBeVisible()
   })
 
   test('adds an income through the mobile entry card', async ({ page, request }) => {

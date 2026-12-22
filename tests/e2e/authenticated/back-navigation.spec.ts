@@ -79,7 +79,10 @@ test.describe('Browser back button', () => {
     })
 
     test('should cancel confirmation modal on back', async ({ page }) => {
-      await page.getByTestId('delete-month-button').first().click()
+      await page.getByTestId('balance-button').first().click()
+
+      const modal = page.getByTestId('entry-modal')
+      await modal.getByTestId('entry-row').first().locator('.btn-error').click()
 
       const confirmModal = page.getByTestId('confirmation-modal')
       await expect(confirmModal).toBeVisible()
@@ -87,7 +90,8 @@ test.describe('Browser back button', () => {
       await pressBrowserBack(page)
 
       await expect(confirmModal).not.toBeVisible()
-      await expect(page.getByTestId('budget-month')).toHaveCount(1)
+      await expect(modal).toBeVisible()
+      await expect(modal.getByTestId('entry-row')).toHaveCount(1)
       await expect(page).toHaveURL(/\/budget/)
     })
 

@@ -1,10 +1,16 @@
 import { readonly } from 'vue'
 
+export interface ToastAction {
+  label: string
+  run: () => Promise<void>
+}
+
 export interface ToastMessage {
   id: string
   type?: 'info' | 'success' | 'warning' | 'error'
   message: string
   timeout?: number
+  action?: ToastAction
 }
 
 export const useToast = () => {
@@ -17,6 +23,7 @@ export const useToast = () => {
       type: options.type ?? 'warning',
       message: options.message,
       timeout: options.timeout ?? 7000,
+      action: options.action,
     }
 
     toasts.value = [...toasts.value, newToast]

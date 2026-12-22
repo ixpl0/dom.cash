@@ -35,7 +35,6 @@ import { isCurrentMonth, isPastMonth } from '~~/shared/utils/budget/month-helper
 import { capitalizeFirstLetter } from '~~/shared/utils/shared/text'
 import { useBudgetStore } from '~/stores/budget/budget'
 import { useModalsStore } from '~/stores/budget/modals'
-import type { ConfirmationModalMessage } from '~/components/ui/ConfirmationModal.vue'
 import type { UiMonthData } from '~/components/ui/Month.vue'
 
 interface Props {
@@ -49,7 +48,11 @@ const modalsStore = useModalsStore()
 const { t } = useI18n()
 const { formatMoneyRounded, getRoundedMoneySign } = useMoneyFormat()
 const { formatError } = useServerError()
+const { confirm } = useConfirmation()
+const { offerRestore } = useTrashActions()
 const { toast } = useToast()
+
+const isDeletingMonth = ref(false)
 
 const monthData = computed(() => {
   const computed = budgetStore.getComputedMonthByKey(props.monthKey)
@@ -223,33 +226,41 @@ const openPlanModal = (focusField: 'amount' | 'comment' = 'amount'): void => {
 
 const canDeleteMonth = computed(() => budgetStore.canDeleteMonth(monthData.value.id))
 
+const confirmPlanDeletion = (): Promise<boolean> => confirm({
+  title: t('budget.month.deletePlanTitle'),
+  message: [
+    t('budget.month.deletePlanMessage'),
+    { text: `${budgetStore.monthNames[monthData.value.month]} ${monthData.value.year}`, isBold: true },
+    t('budget.month.deletePlanWillBeDeleted'),
+  ],
+  variant: 'danger',
+  confirmText: t('budget.month.deletePlanButton'),
+  cancelText: t('common.cancel'),
+  icon: 'heroicons:trash',
+})
+
 const handleDeleteMonth = async (): Promise<void> => {
-  const monthName = `${budgetStore.monthNames[monthData.value.month]} ${monthData.value.year}`
+  const { id, isPlanOnly = false } = monthData.value
 
-  const confirmMessage: ConfirmationModalMessage = [
-    t('budget.month.deleteConfirmMessage'),
-    { text: monthName, isBold: true },
-    t('budget.month.deleteConfirmWillBeDeleted'),
-  ]
+  if (isDeletingMonth.value || (isPlanOnly && !await confirmPlanDeletion())) {
+    return
+  }
 
-  const { confirm } = useConfirmation()
-  const confirmed = await confirm({
-    title: t('budget.month.deleteConfirmTitle'),
-    message: confirmMessage,
-    variant: 'danger',
-    confirmText: t('budget.month.deleteConfirmButton'),
-    cancelText: t('common.cancel'),
-    icon: 'heroicons:trash',
-  })
+  isDeletingMonth.value = true
 
-  if (confirmed) {
-    try {
-      await budgetStore.deleteMonth(monthData.value.id)
+  try {
+    await budgetStore.deleteMonth(id)
+
+    if (!isPlanOnly) {
+      offerRestore({ kind: 'budget_month', id })
     }
-    catch (error) {
-      console.error('Error deleting month:', error)
-      toast({ type: 'error', message: formatError(error, t('budget.month.deleteError')) })
-    }
+  }
+  catch (error) {
+    console.error('Error deleting month:', error)
+    toast({ type: 'error', message: formatError(error, t('budget.month.deleteError')) })
+  }
+  finally {
+    isDeletingMonth.value = false
   }
 }
 </script>

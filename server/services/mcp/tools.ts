@@ -3,8 +3,10 @@ import { listDocFoldersTool, searchDocumentsTool } from '~~/server/services/mcp/
 import {
   addLovedItemTool,
   deleteLovedItemTool,
+  listDeletedLovedItemsTool,
   listLovedContactsTool,
   listLovedItemsTool,
+  restoreLovedItemTool,
   shareAllLovedTool,
   updateLovedItemTool,
 } from '~~/server/services/mcp/loved-tools'
@@ -12,8 +14,10 @@ import {
   addTaskTool,
   completeTaskTool,
   deleteTaskTool,
+  listDeletedTasksTool,
   listTaskContactsTool,
   listTasksTool,
+  restoreTaskTool,
   updateTaskTool,
 } from '~~/server/services/mcp/todo-tools'
 import type { McpTool } from '~~/server/services/mcp/tool-definition'
@@ -29,6 +33,8 @@ const MCP_TOOLS: readonly McpTool[] = [
   updateTaskTool,
   completeTaskTool,
   deleteTaskTool,
+  listDeletedTasksTool,
+  restoreTaskTool,
   listDocFoldersTool,
   searchDocumentsTool,
   listLovedItemsTool,
@@ -36,6 +42,8 @@ const MCP_TOOLS: readonly McpTool[] = [
   addLovedItemTool,
   updateLovedItemTool,
   deleteLovedItemTool,
+  listDeletedLovedItemsTool,
+  restoreLovedItemTool,
   shareAllLovedTool,
 ]
 

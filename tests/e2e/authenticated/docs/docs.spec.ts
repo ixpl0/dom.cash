@@ -2,7 +2,7 @@ import { test, expect } from '../../fixtures'
 import { BASE_URL } from '../../constants'
 import { cleanupUserData } from '../../helpers/auth'
 import { pressBrowserBack } from '../../helpers/back-navigation'
-import { acceptConfirmModal, cancelConfirmModal } from '../../helpers/confirmation'
+import { acceptConfirmModal, cancelConfirmModal, returnDeletedItem } from '../../helpers/confirmation'
 import { createDocumentThroughApi, createFolderThroughApi, createPngFile, setExpiryDateThroughApi, uploadImageThroughApi } from '../../helpers/docs'
 import { readClipboardText } from '../../helpers/text'
 import { waitForHydration } from '../../helpers/wait-for-hydration'
@@ -57,9 +57,10 @@ test.describe('Docs', () => {
     await expect(page.getByTestId('docs-folder-card-name')).toHaveText(['Family car'])
 
     await page.getByTestId('docs-folder-card-delete-button').click()
-    await acceptConfirmModal(page)
-
     await expect(page.getByTestId('docs-empty-state')).toBeVisible()
+
+    await returnDeletedItem(page)
+    await expect(page.getByTestId('docs-folder-card-name')).toHaveText(['Family car'])
   })
 
   test('creates a document, fills in its fields and copies them', async ({ page, context, request }) => {
@@ -302,8 +303,14 @@ test.describe('Docs', () => {
     await expect(image).toHaveAttribute('src', `/api/docs/images/${secondImageId}/original`)
 
     await viewer.getByTestId('docs-photo-viewer-delete').click()
-    await acceptConfirmModal(page)
 
+    await expect(image).toHaveAttribute('src', `/api/docs/images/${firstImageId}/original`)
+    await expect(viewer.getByTestId('docs-photo-viewer-next')).toHaveCount(0)
+    await returnDeletedItem(page)
+    await viewer.getByTestId('docs-photo-viewer-next').click()
+    await expect(image).toHaveAttribute('src', `/api/docs/images/${secondImageId}/original`)
+
+    await viewer.getByTestId('docs-photo-viewer-delete').click()
     await expect(image).toHaveAttribute('src', `/api/docs/images/${firstImageId}/original`)
     await viewer.getByTestId('docs-photo-viewer-close').click()
     await expect(viewer).not.toBeVisible()
@@ -419,17 +426,24 @@ test.describe('Docs', () => {
     await expect(page.getByTestId('docs-field-value')).toHaveText(['123-456-789 01'])
   })
 
-  test('deletes a document and returns to its folder', async ({ page, request }) => {
+  test('deletes a document, returns to its folder and brings the document back with its photo', async ({ page, request }) => {
     const folder = await createFolderThroughApi(request, 'Andrew')
-    const document = await createDocumentThroughApi(request, folder.id, 'Passport')
+    const document = await createDocumentThroughApi(request, folder.id, 'Passport', [{ name: 'Number', value: '45 12 345678' }])
+    await uploadImageThroughApi(request, document.id, 'page-1.png')
     await page.goto(`/docs/${folder.id}/${document.id}`)
     await waitForHydration(page)
 
     await page.getByTestId('docs-document-delete-button').click()
-    await acceptConfirmModal(page)
 
     await page.waitForURL(`/docs/${folder.id}`)
     await expect(page.getByTestId('docs-folder-empty-state')).toBeVisible()
+
+    await returnDeletedItem(page)
+
+    const card = page.getByTestId('docs-document-card')
+    await expect(card.getByTestId('docs-document-card-title')).toHaveText('Passport')
+    await expect(card.getByTestId('docs-field-value')).toHaveText(['45 12 345678'])
+    await expect(card.getByTestId('docs-document-card-photos')).toBeVisible()
   })
 
   test('leaves the edit mode on browser back and asks before dropping changes', async ({ page, request }) => {

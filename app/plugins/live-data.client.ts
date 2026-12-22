@@ -16,6 +16,7 @@ export default defineNuxtPlugin({
     const todoStore = useTodoStore()
     const docsStore = useDocsStore()
     const lovedStore = useLovedStore()
+    const trashStore = useTrashStore()
 
     let eventSource: EventSource | null = null
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined
@@ -42,6 +43,7 @@ export default defineNuxtPlugin({
       todoStore.markStale()
       docsStore.markStale()
       lovedStore.markStale()
+      trashStore.markStale()
     }
 
     const handleConnected = (): void => {
@@ -73,6 +75,9 @@ export default defineNuxtPlugin({
       }
       if (staleStores.loved) {
         lovedStore.markStale()
+      }
+      if (staleStores.trash) {
+        trashStore.markStale()
       }
     }
 
@@ -144,6 +149,9 @@ export default defineNuxtPlugin({
       if (lovedStore.lastLoadAt !== null && lovedStore.lastLoadAt < staleBefore) {
         lovedStore.markStale()
       }
+      if (trashStore.lastLoadAt !== null && trashStore.lastLoadAt < staleBefore) {
+        trashStore.markStale()
+      }
     }
 
     const refreshStaleData = async (): Promise<void> => {
@@ -159,6 +167,7 @@ export default defineNuxtPlugin({
           todoStore.refreshIfStale(),
           docsStore.refreshIfStale(),
           lovedStore.refreshIfStale(),
+          trashStore.refreshIfStale(),
         ])
       }
       finally {

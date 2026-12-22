@@ -33,6 +33,11 @@ export const user = sqliteTable(
 export type User = typeof user.$inferSelect
 export type NewUser = typeof user.$inferInsert
 
+const deletionColumns = {
+  deletedAt: integer('deleted_at', { mode: 'timestamp_ms' }),
+  deletedById: text('deleted_by_id').references(() => user.id, { onDelete: 'set null' }),
+}
+
 export const session = sqliteTable(
   'session',
   {
@@ -207,6 +212,46 @@ export const entry = sqliteTable(
 export type Entry = typeof entry.$inferSelect
 export type NewEntry = typeof entry.$inferInsert
 
+export const deletedMonth = sqliteTable(
+  'deleted_month',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+    year: integer('year').notNull(),
+    month: integer('month').notNull(),
+    planId: text('plan_id'),
+    plannedBalanceChange: integer('planned_balance_change'),
+    planComment: text('plan_comment'),
+    planCurrency: text('plan_currency').notNull(),
+    deletedAt: integer('deleted_at', { mode: 'timestamp_ms' }).notNull(),
+    deletedById: text('deleted_by_id').references(() => user.id, { onDelete: 'set null' }),
+  },
+  t => [
+    index('idx_deleted_month_user').on(t.userId),
+    index('idx_deleted_month_deleted').on(t.deletedAt),
+    check('ck_deleted_month_range', sql`${t.month} between 0 and 11`),
+  ],
+)
+
+export type DeletedMonthRow = typeof deletedMonth.$inferSelect
+
+export const deletedEntry = sqliteTable(
+  'deleted_entry',
+  {
+    id: text('id').primaryKey(),
+    monthId: text('month_id').notNull().references(() => deletedMonth.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ENTRY_KINDS }).notNull(),
+    description: text('description').notNull(),
+    amount: integer('amount').notNull(),
+    currency: text('currency').notNull(),
+    date: text('date'),
+    isOptional: integer('is_optional', { mode: 'boolean' }),
+  },
+  t => [
+    index('idx_deleted_entry_month').on(t.monthId),
+  ],
+)
+
 export const budgetShare = sqliteTable(
   'budget_share',
   {
@@ -260,9 +305,11 @@ export const todo = sqliteTable(
     recurrence: text('recurrence', { mode: 'json' }).$type<RecurrencePattern | null>(),
     createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
+    ...deletionColumns,
   },
   t => [
     index('idx_todo_user').on(t.userId),
+    index('idx_todo_deleted').on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`),
   ],
 )
 
@@ -340,9 +387,11 @@ export const docFolder = sqliteTable(
     name: text('name').notNull(),
     createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
+    ...deletionColumns,
   },
   t => [
     index('idx_doc_folder_user').on(t.userId),
+    index('idx_doc_folder_deleted').on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`),
   ],
 )
 
@@ -374,9 +423,11 @@ export const docDocument = sqliteTable(
     isExpiryPending: integer('is_expiry_pending', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
+    ...deletionColumns,
   },
   t => [
     index('idx_doc_document_folder').on(t.folderId),
+    index('idx_doc_document_deleted').on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`),
     check('ck_doc_document_fields_is_array', sql`${t.fields} GLOB '[[]*]'`),
   ],
 )
@@ -396,9 +447,11 @@ export const docImage = sqliteTable(
     width: integer('width'),
     height: integer('height'),
     createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+    ...deletionColumns,
   },
   t => [
     index('idx_doc_image_document').on(t.documentId),
+    index('idx_doc_image_deleted').on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`),
     check('ck_doc_image_sizes', sql`${t.size} > 0 AND ${t.storedSize} >= ${t.size}`),
   ],
 )
@@ -416,9 +469,11 @@ export const lovedItem = sqliteTable(
     tags: text('tags', { mode: 'json' }).$type<string[]>().notNull(),
     createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
+    ...deletionColumns,
   },
   t => [
     index('idx_loved_item_user').on(t.userId),
+    index('idx_loved_item_deleted').on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`),
     check('ck_loved_item_tags_is_array', sql`${t.tags} GLOB '[[]*]'`),
   ],
 )

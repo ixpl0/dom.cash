@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import { createError, getCookie, type H3Event } from 'h3'
 import { useDatabase } from '~~/server/db'
 import { docDocument, type DocDocumentRow } from '~~/server/db/schema'
@@ -103,7 +103,11 @@ export const recognizeDocument = async (
   const recognition = await recognizeDocumentImages({ imageReaders, existingFields: sentFields, language, effort: payload.effort })
 
   const db = useDatabase(event)
-  const [currentRow] = await db.select().from(docDocument).where(eq(docDocument.id, documentId)).limit(1)
+  const [currentRow] = await db
+    .select()
+    .from(docDocument)
+    .where(and(eq(docDocument.id, documentId), isNull(docDocument.deletedAt)))
+    .limit(1)
 
   if (!currentRow) {
     throw createError({

@@ -38,7 +38,7 @@ export default defineEventHandler(async (event) => {
   await requireBudgetWriteAccess(monthRecord.userId, currentUser, event, ERROR_KEYS.NO_PERMISSION_DELETE_MONTH)
 
   try {
-    await deleteMonth(monthRecord, event)
+    await deleteMonth(currentUser.id, monthRecord, event)
   }
   catch (error) {
     secureLog.error('Delete month error:', error)

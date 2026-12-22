@@ -30,7 +30,7 @@ const props = defineProps<Props>()
 
 const todoStore = useTodoStore()
 const todoModalsStore = useTodoModalsStore()
-const { confirm } = useConfirmation()
+const { offerRestore } = useTrashActions()
 const { toast } = useToast()
 const { t } = useI18n()
 const { formatError } = useServerError()
@@ -93,22 +93,25 @@ const handleEdit = () => {
   todoModalsStore.openTodoModal(props.todo.id)
 }
 
-const handleDelete = async () => {
-  const confirmed = await confirm({
-    title: t('todo.delete.title'),
-    message: t('todo.delete.message'),
-    variant: 'danger',
-    confirmText: t('todo.delete.confirm'),
-    icon: 'heroicons:trash',
-  })
+const isDeleting = ref(false)
 
-  if (confirmed) {
-    try {
-      await todoStore.deleteTodo(props.todo.id)
-    }
-    catch (error) {
-      toast({ type: 'error', message: formatError(error, t('todo.errors.deleteFailed')) })
-    }
+const handleDelete = async (): Promise<void> => {
+  if (isDeleting.value) {
+    return
+  }
+
+  const { id } = props.todo
+  isDeleting.value = true
+
+  try {
+    await todoStore.deleteTodo(id)
+    offerRestore({ kind: 'todo', id })
+  }
+  catch (error) {
+    toast({ type: 'error', message: formatError(error, t('todo.errors.deleteFailed')) })
+  }
+  finally {
+    isDeleting.value = false
   }
 }
 </script>

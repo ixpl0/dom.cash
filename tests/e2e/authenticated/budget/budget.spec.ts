@@ -1,7 +1,7 @@
 import { test, expect } from '../../fixtures'
 import { waitForHydration } from '../../helpers/wait-for-hydration'
 import { waitForNoBackGuard } from '../../helpers/back-navigation'
-import { acceptConfirmModal } from '../../helpers/confirmation'
+import { acceptConfirmModal, returnDeletedItem } from '../../helpers/confirmation'
 import { initBudget } from '../../helpers/budget-setup'
 import { cleanupUserData } from '../../helpers/auth'
 import { readDecimal, readDigits } from '../../helpers/text'
@@ -526,19 +526,22 @@ test.describe('Budget page isolated tests', () => {
     expect(newMonthExpensesTotal).toBe(0)
   })
 
-  test('should delete month when confirm dialog is accepted', async ({ page }) => {
+  test('should delete a month at once and return it with its entries', async ({ page }) => {
     await initBudget(page, 'two-months-with-data')
 
     const months = page.getByTestId('budget-month')
     await expect(months).toHaveCount(2)
+    const monthTextBefore = await months.first().textContent()
 
-    const deleteButtons = page.getByTestId('delete-month-button')
-
-    const firstDeleteButton = deleteButtons.first()
-    await firstDeleteButton.click()
-    await acceptConfirmModal(page)
+    await page.getByTestId('delete-month-button').first().click()
 
     await expect(months).toHaveCount(1)
+    await expect(page.getByTestId('confirmation-modal')).not.toBeVisible()
+
+    await returnDeletedItem(page)
+
+    await expect(months).toHaveCount(2)
+    expect(await months.first().textContent()).toBe(monthTextBefore)
   })
 
   test('should create 13 months timeline spanning multiple years', async ({ page }) => {

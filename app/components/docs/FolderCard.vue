@@ -94,7 +94,7 @@ interface Props {
 const props = defineProps<Props>()
 
 const docsModalsStore = useDocsModalsStore()
-const { confirmFolderDeletion, deleteFolder } = useDocsActions()
+const { deleteFolder } = useDocsActions()
 const today = useToday()
 const { t } = useI18n()
 
@@ -106,9 +106,20 @@ const expiredCount = computed(() =>
 const documentTitles = computed(() =>
   props.folder.documentTitles.map(title => title || t('docs.document.untitled')).join(' · '))
 
+const isDeleting = ref(false)
+
 const handleDelete = async (): Promise<void> => {
-  if (await confirmFolderDeletion(props.folder)) {
+  if (isDeleting.value) {
+    return
+  }
+
+  isDeleting.value = true
+
+  try {
     await deleteFolder(props.folder.id)
+  }
+  finally {
+    isDeleting.value = false
   }
 }
 </script>

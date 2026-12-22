@@ -1,6 +1,5 @@
 import { test, expect } from '../../fixtures'
 import { waitForHydration } from '../../helpers/wait-for-hydration'
-import { acceptConfirmModal } from '../../helpers/confirmation'
 import { initBudget } from '../../helpers/budget-setup'
 import { cleanupUserData } from '../../helpers/auth'
 import { readSignedInteger } from '../../helpers/text'
@@ -36,7 +35,6 @@ test.describe('Budget page historical testing', () => {
       const deleteButton = topMonth.getByTestId('delete-month-button')
 
       await deleteButton.click()
-      await acceptConfirmModal(page)
       await expect(page.getByTestId('budget-month')).toHaveCount(2)
     }
 
@@ -154,7 +152,6 @@ test.describe('Budget page historical testing', () => {
       const firstMonth = months.first()
       const deleteButton = firstMonth.getByTestId('delete-month-button')
       await deleteButton.click()
-      await acceptConfirmModal(page)
 
       await expect(months).toHaveCount(monthsCount - 1)
     }

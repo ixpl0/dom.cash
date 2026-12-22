@@ -358,7 +358,7 @@ test('participants read the stored variants of an image and other users do not f
   })
 })
 
-test('deleteImage removes the image and its stored variants', async () => {
+test('deleteImage takes the photo out of the document and keeps its files for the trash', async () => {
   const database = await createDatabaseWithFriend()
   const { document } = await createSharedDocument(database)
   const firstUpload = createUpload('page-1.png')
@@ -370,8 +370,7 @@ test('deleteImage removes the image and its stored variants', async () => {
   const updated = await deleteImage(friend, firstImage.id, database.event)
 
   assert.deepEqual(updated.images.map(image => image.id), [secondImage.id])
-  assert.equal(database.docsBucket.getKeys().length, 3)
-  assert.ok(database.docsBucket.getKeys().every(key => key.includes(secondImage.id)))
+  assert.equal(database.docsBucket.getKeys().length, 6)
 })
 
 test('reorderImages stores the new order and rejects a different set of images', async () => {
@@ -396,7 +395,7 @@ test('reorderImages stores the new order and rejects a different set of images',
   })
 })
 
-test('deleteDocument removes its images and files and keeps other documents', async () => {
+test('deleteDocument takes the document out of the folder and keeps its photos for the trash', async () => {
   const database = await createDatabaseWithFriend()
   const { folder, document } = await createSharedDocument(database)
   const otherDocument = await createDocument(owner, folder.id, { title: 'Insurance' }, database.event)
@@ -409,12 +408,11 @@ test('deleteDocument removes its images and files and keeps other documents', as
 
   const details = await getFolderDetails(owner, folder.id, database.event)
   assert.deepEqual(details.documents.map(({ title }) => title), ['Insurance'])
-  assert.equal(countRows(database, 'doc_image'), 1)
-  assert.ok(database.docsBucket.getKeys().every(key => key.startsWith(`docs/${folder.id}/${otherDocument.id}/`)))
-  assert.equal(database.docsBucket.getKeys().length, 3)
+  assert.equal(countRows(database, 'doc_image'), 2)
+  assert.equal(database.docsBucket.getKeys().length, 6)
 })
 
-test('deleteFolder removes documents, images, shares and files', async () => {
+test('deleteFolder hides the folder from everyone and keeps what is in it for the trash', async () => {
   const database = await createDatabaseWithFriend()
   const { folder, document } = await createSharedDocument(database)
   const upload = createUpload()
@@ -422,8 +420,9 @@ test('deleteFolder removes documents, images, shares and files', async () => {
 
   await deleteFolder(friend, folder.id, database.event)
 
-  assert.deepEqual(['doc_folder', 'doc_folder_share', 'doc_document', 'doc_image'].map(table => countRows(database, table)), [0, 0, 0, 0])
-  assert.deepEqual(database.docsBucket.getKeys(), [])
+  assert.deepEqual([await listFolders(owner.id, database.event), await listFolders(friend.id, database.event)], [[], []])
+  assert.deepEqual(['doc_folder', 'doc_folder_share', 'doc_document', 'doc_image'].map(table => countRows(database, table)), [1, 1, 1, 1])
+  assert.equal(database.docsBucket.getKeys().length, 3)
 })
 
 test('recognizeDocument keeps the user fields, adds recognized ones and names an untitled document', async (context) => {

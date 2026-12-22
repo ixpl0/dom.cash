@@ -3,7 +3,7 @@ import type { SQL } from 'drizzle-orm'
 import { createError } from 'h3'
 import type { H3Event } from 'h3'
 import { useDatabase } from '~~/server/db'
-import { entry, month, plan } from '~~/server/db/schema'
+import { deletedEntry, deletedMonth, entry, month, plan, user } from '~~/server/db/schema'
 import type { MonthData, YearInfo } from '~~/shared/types/budget'
 import { ERROR_KEYS } from '~~/shared/utils/shared/error-keys'
 import { chunkArray, getRowsPerInsertStatement } from '~~/server/utils/d1-limits'
@@ -237,10 +237,45 @@ export const createMonth = async (params: CreateMonthParams, event: H3Event): Pr
   return toMonthData(createdMonth, copiedEntries, exchangeRatesData)
 }
 
-export const deleteMonth = async (monthRecord: typeof month.$inferSelect, event: H3Event): Promise<void> => {
+export const deleteMonth = async (actorId: string, monthRecord: typeof month.$inferSelect, event: H3Event): Promise<void> => {
   const db = useDatabase(event)
 
   await db.batch([
+    db.insert(deletedMonth).select(db
+      .select({
+        id: month.id,
+        userId: month.userId,
+        year: month.year,
+        month: month.month,
+        planId: plan.id,
+        plannedBalanceChange: plan.plannedBalanceChange,
+        planComment: plan.comment,
+        planCurrency: user.mainCurrency,
+        deletedAt: sql<Date>`${Date.now()}`.as('deleted_at'),
+        deletedById: sql<string>`${actorId}`.as('deleted_by_id'),
+      })
+      .from(month)
+      .innerJoin(user, eq(month.userId, user.id))
+      .leftJoin(plan, and(
+        eq(plan.userId, month.userId),
+        eq(plan.year, month.year),
+        eq(plan.month, month.month),
+      ))
+      .where(eq(month.id, monthRecord.id))),
+    db.insert(deletedEntry).select(db
+      .select({
+        id: entry.id,
+        monthId: entry.monthId,
+        kind: entry.kind,
+        description: entry.description,
+        amount: entry.amount,
+        currency: entry.currency,
+        date: entry.date,
+        isOptional: entry.isOptional,
+      })
+      .from(entry)
+      .where(eq(entry.monthId, monthRecord.id))
+      .orderBy(sql`${entry}.rowid`)),
     db.delete(entry).where(eq(entry.monthId, monthRecord.id)),
     db.delete(month).where(eq(month.id, monthRecord.id)),
     db.delete(plan).where(and(

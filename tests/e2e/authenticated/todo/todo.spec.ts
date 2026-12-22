@@ -169,7 +169,7 @@ test.describe('Todo page', () => {
     await expect(page.getByTestId('todo-card').filter({ hasText: updatedContent })).toBeVisible()
   })
 
-  test('should delete a todo with confirmation', async ({ page }) => {
+  test('should delete a todo at once', async ({ page }) => {
     const content = `Delete test todo ${Date.now()}`
 
     const addButton = page.getByTestId('todo-add-button')
@@ -186,12 +186,10 @@ test.describe('Todo page', () => {
     const deleteButton = card.getByTestId('todo-card-delete-button')
     await deleteButton.click()
 
-    const confirmModal = page.getByTestId('confirmation-modal')
-    await expect(confirmModal).toBeVisible()
-
-    const confirmButton = confirmModal.getByTestId('confirmation-confirm-button')
-    await confirmButton.click()
-
+    await expect(card).not.toBeVisible()
+    await page.reload()
+    await waitForHydration(page)
+    await expect(page.getByTestId('todo-add-button')).toBeVisible()
     await expect(card).not.toBeVisible()
   })
 

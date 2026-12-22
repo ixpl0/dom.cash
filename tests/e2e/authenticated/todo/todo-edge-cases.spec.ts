@@ -2,6 +2,7 @@ import { test, expect } from '../../fixtures'
 import { waitForHydration } from '../../helpers/wait-for-hydration'
 import { waitForNoBackGuard } from '../../helpers/back-navigation'
 import { cleanupUserData } from '../../helpers/auth'
+import { returnDeletedItem } from '../../helpers/confirmation'
 import { toLocalIsoDate } from '../../helpers/text'
 
 test.describe('Todo edge cases', () => {
@@ -108,7 +109,7 @@ test.describe('Todo edge cases', () => {
     await expect(card.getByTestId('todo-card-date')).toBeVisible()
   })
 
-  test('should cancel delete confirmation', async ({ page }) => {
+  test('should return a deleted todo from the message about it', async ({ page }) => {
     const addButton = page.getByTestId('todo-add-button')
     await addButton.click()
 
@@ -117,18 +118,34 @@ test.describe('Todo edge cases', () => {
     await modal.getByTestId('todo-modal-save-button').click()
     await expect(modal).not.toBeVisible()
 
-    const card = page.getByTestId('todo-card').first()
-    const deleteButton = card.getByTestId('todo-card-delete-button')
-    await deleteButton.click()
+    const card = page.getByTestId('todo-card').filter({ hasText: 'Todo to keep' })
+    await card.getByTestId('todo-card-delete-button').click()
+    await expect(card).toHaveCount(0)
 
-    const confirmModal = page.getByTestId('confirmation-modal')
-    await expect(confirmModal).toBeVisible()
+    await returnDeletedItem(page)
 
-    const cancelButton = confirmModal.getByTestId('confirmation-cancel-button')
-    await cancelButton.click()
-
-    await expect(confirmModal).not.toBeVisible()
     await expect(card).toBeVisible()
+    await expect(page.getByTestId('toast-action')).toHaveCount(0)
+  })
+
+  test('should offer to return only the todo deleted last', async ({ page }) => {
+    const responses = await Promise.all(['First todo', 'Second todo'].map(content => page.request.post('/api/todo', { data: { content } })))
+    expect(responses.map(response => response.ok())).toEqual([true, true])
+    await page.reload()
+    await waitForHydration(page)
+
+    const firstCard = page.getByTestId('todo-card').filter({ hasText: 'First todo' })
+    const secondCard = page.getByTestId('todo-card').filter({ hasText: 'Second todo' })
+    await firstCard.getByTestId('todo-card-delete-button').click()
+    await expect(firstCard).toHaveCount(0)
+    await secondCard.getByTestId('todo-card-delete-button').click()
+    await expect(secondCard).toHaveCount(0)
+    await expect(page.getByTestId('toast-action')).toHaveCount(1)
+
+    await returnDeletedItem(page)
+
+    await expect(secondCard).toBeVisible()
+    await expect(firstCard).toHaveCount(0)
   })
 
   test('should focus content input when modal opens', async ({ page }) => {
@@ -263,9 +280,6 @@ test.describe('Todo edge cases', () => {
     const deleteButton = card.getByTestId('todo-card-delete-button')
     await deleteButton.click()
 
-    const confirmModal = page.getByTestId('confirmation-modal')
-    await confirmModal.getByTestId('confirmation-confirm-button').click()
-
     await expect(card).not.toBeVisible()
 
     await addButton.click()
@@ -328,8 +342,6 @@ test.describe('Todo edge cases', () => {
 
       const deleteButton = card.getByTestId('todo-card-delete-button')
       await deleteButton.click()
-      const confirmModal = page.getByTestId('confirmation-modal')
-      await confirmModal.getByTestId('confirmation-confirm-button').click()
       await expect(card).not.toBeVisible()
     }
   })

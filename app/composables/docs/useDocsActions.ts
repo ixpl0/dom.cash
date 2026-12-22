@@ -1,13 +1,14 @@
-import type { DocDocument, DocFolderSummary } from '~~/shared/types/docs'
+import type { DocDocument } from '~~/shared/types/docs'
+import type { TrashItemReference } from '~~/shared/types/trash'
 import { formatDocFieldsForCopy } from '~~/shared/utils/docs'
 import { copyText } from '~/utils/clipboard'
 
 export const useDocsActions = () => {
   const docsStore = useDocsStore()
   const { t } = useI18n()
-  const { confirm } = useConfirmation()
   const { toast } = useToast()
   const { formatError } = useServerError()
+  const { offerRestore } = useTrashActions()
 
   const runAction = async <T>(action: () => Promise<T>, fallback: string): Promise<{ value: T } | null> => {
     try {
@@ -21,39 +22,24 @@ export const useDocsActions = () => {
 
   const getDocumentTitle = (title: string): string => title.trim() || t('docs.document.untitled')
 
-  const confirmFolderDeletion = ({ name }: Pick<DocFolderSummary, 'name'>): Promise<boolean> => confirm({
-    title: t('docs.folder.deleteTitle'),
-    message: t('docs.folder.deleteMessage', { name }),
-    variant: 'danger',
-    confirmText: t('docs.folder.deleteConfirm'),
-    icon: 'heroicons:trash',
-  })
+  const moveToTrash = async (reference: TrashItemReference, deleteItem: () => Promise<unknown>): Promise<boolean> => {
+    const isDeleted = (await runAction(deleteItem, t('docs.errors.deleteFailed'))) !== null
 
-  const confirmDocumentDeletion = ({ title }: Pick<DocDocument, 'title'>): Promise<boolean> => confirm({
-    title: t('docs.document.deleteTitle'),
-    message: t('docs.document.deleteMessage', { name: getDocumentTitle(title) }),
-    variant: 'danger',
-    confirmText: t('docs.document.deleteConfirm'),
-    icon: 'heroicons:trash',
-  })
+    if (isDeleted) {
+      offerRestore(reference)
+    }
 
-  const deleteFolder = async (folderId: string): Promise<boolean> =>
-    (await runAction(() => docsStore.deleteFolder(folderId), t('docs.errors.deleteFailed'))) !== null
-
-  const deleteDocument = async (documentId: string): Promise<boolean> =>
-    (await runAction(() => docsStore.deleteDocument(documentId), t('docs.errors.deleteFailed'))) !== null
-
-  const deleteImage = async (imageId: string): Promise<boolean> => {
-    const isConfirmed = await confirm({
-      title: t('docs.document.removePhotoTitle'),
-      message: t('docs.document.removePhotoMessage'),
-      variant: 'danger',
-      confirmText: t('docs.document.removePhotoConfirm'),
-      icon: 'heroicons:trash',
-    })
-
-    return isConfirmed && (await runAction(() => docsStore.deleteImage(imageId), t('docs.errors.deleteFailed'))) !== null
+    return isDeleted
   }
+
+  const deleteFolder = (folderId: string): Promise<boolean> =>
+    moveToTrash({ kind: 'docs_folder', id: folderId }, () => docsStore.deleteFolder(folderId))
+
+  const deleteDocument = (documentId: string): Promise<boolean> =>
+    moveToTrash({ kind: 'docs_document', id: documentId }, () => docsStore.deleteDocument(documentId))
+
+  const deleteImage = (imageId: string): Promise<boolean> =>
+    moveToTrash({ kind: 'docs_image', id: imageId }, () => docsStore.deleteImage(imageId))
 
   const copyAllFields = async ({ title, fields }: Pick<DocDocument, 'title' | 'fields'>): Promise<void> => {
     const isCopied = await copyText(formatDocFieldsForCopy(getDocumentTitle(title), fields))
@@ -65,8 +51,6 @@ export const useDocsActions = () => {
   return {
     runAction,
     getDocumentTitle,
-    confirmFolderDeletion,
-    confirmDocumentDeletion,
     deleteFolder,
     deleteDocument,
     deleteImage,

@@ -298,7 +298,7 @@ test('updateTodo keeps a participant who is no longer a connection until the own
   })
 })
 
-test('deleteTodo is allowed to participants only', async () => {
+test('deleteTodo is allowed to participants only and keeps them for the trash', async () => {
   const database = await createDatabaseWithFriends()
   const created = await createTodo(owner, { content: 'Plan trip', sharedWithUserIds: [friend.id] }, database.event)
 
@@ -308,7 +308,8 @@ test('deleteTodo is allowed to participants only', async () => {
   })
 
   await deleteTodo(friend, created.id, database.event)
-  assert.equal(database.sqlite.prepare('SELECT count(*) AS total FROM todo_share').get()?.total, 0)
+  assert.deepEqual([await listTodos(owner.id, database.event), await listTodos(friend.id, database.event)], [[], []])
+  assert.deepEqual(readSharedWithIds(database, created.id), [friend.id])
   await assert.rejects(setTodoCompletion(owner, created.id, { isCompleted: true, plannedDate: null }, database.event), { statusCode: 404 })
 })
 

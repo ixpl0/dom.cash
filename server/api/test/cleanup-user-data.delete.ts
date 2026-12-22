@@ -1,6 +1,6 @@
 import { eq, inArray, or } from 'drizzle-orm'
 import { useDatabase } from '~~/server/db'
-import { budgetShare, docFolder, docFolderShare, entry, lovedItem, lovedItemShare, lovedShare, month, oauthAuthorizationCode, oauthGrant, plan, pushSubscription, todo, todoDigestSettings, todoShare, user as userTable } from '~~/server/db/schema'
+import { budgetShare, deletedMonth, docFolder, docFolderShare, entry, lovedItem, lovedItemShare, lovedShare, month, oauthAuthorizationCode, oauthGrant, plan, pushSubscription, todo, todoDigestSettings, todoShare, user as userTable } from '~~/server/db/schema'
 import { deleteFolderFiles, listOwnedFolderIds } from '~~/server/services/docs/folders'
 import { requireAuth } from '~~/server/utils/session'
 import { secureLog } from '~~/server/utils/secure-logger'
@@ -37,6 +37,7 @@ export default defineEventHandler(async (event) => {
       db.delete(entry).where(inArray(entry.monthId, userMonthIds)),
       db.delete(month).where(eq(month.userId, user.id)),
       db.delete(plan).where(eq(plan.userId, user.id)),
+      db.delete(deletedMonth).where(eq(deletedMonth.userId, user.id)),
       db.delete(oauthGrant).where(eq(oauthGrant.userId, user.id)),
       db.delete(oauthAuthorizationCode).where(eq(oauthAuthorizationCode.userId, user.id)),
       db.delete(pushSubscription).where(eq(pushSubscription.userId, user.id)),

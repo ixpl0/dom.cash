@@ -159,15 +159,15 @@ test('a stranger can neither change nor delete a thing, and a missing one is not
   })
 })
 
-test('deleteLovedItem lets a participant delete the thing with its shares and tells the owner', async (context) => {
+test('deleteLovedItem lets a participant delete the thing, keeps its shares for the trash and tells the owner', async (context) => {
   const database = await createDatabaseWithFriends()
   const created = await createLovedItem(owner, { title: 'Chianti', sharedWithUserIds: [friend.id] }, database.event)
   const ownerNotifications = listenToNotifications(context, owner.id)
 
   await deleteLovedItem(friend, created.id, database.event)
 
-  assert.equal(await useDatabase(database.event).$count(lovedItem), 0)
-  assert.equal(await useDatabase(database.event).$count(lovedItemShare), 0)
+  assert.deepEqual([await listLovedItems(owner.id, database.event), await listLovedItems(friend.id, database.event)], [[], []])
+  assert.deepEqual(readSharedWithIds(database, created.id), [friend.id])
   assert.deepEqual(ownerNotifications().map(({ type, params }) => [type, params.lovedTitle]), [['loved_deleted', 'Chianti']])
 })
 

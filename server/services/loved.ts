@@ -1,9 +1,10 @@
-import { desc, eq, inArray, or } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm'
 import { createError, type H3Event } from 'h3'
 import { useDatabase, type Database } from '~~/server/db'
 import { lovedItem, lovedItemShare, lovedShare, user, type LovedItemRow } from '~~/server/db/schema'
 import { resolveConnections, resolveSharedUsers } from '~~/server/services/connections'
 import { sendNotification, type NotificationType } from '~~/server/services/notifications'
+import { createDeletion, NOT_DELETED } from '~~/server/services/trash/common'
 import { chunkArray, getRowsPerInsertStatement } from '~~/server/utils/d1-limits'
 import type { User } from '~~/shared/types'
 import type { CreateLovedItemPayload, LovedItem, LovedParticipant, UpdateLovedItemPayload } from '~~/shared/types/loved'
@@ -63,7 +64,7 @@ const notifyLovedParticipants = async (event: H3Event, actor: User, { ownerId, r
   })))
 }
 
-const notifyItemParticipants = (
+export const notifyLovedItemParticipants = (
   event: H3Event,
   actor: User,
   itemRow: LovedItemRow,
@@ -90,13 +91,28 @@ const listSectionParticipantIds = async (ownerId: string, event: H3Event): Promi
     .where(eq(lovedShare.ownerId, ownerId)))
     .map(({ id }) => id)
 
+const listItemSharedWith = (itemId: string, event: H3Event): Promise<LovedParticipant[]> =>
+  useDatabase(event)
+    .select({ id: user.id, username: user.username })
+    .from(lovedItemShare)
+    .innerJoin(user, eq(lovedItemShare.sharedWithId, user.id))
+    .where(eq(lovedItemShare.itemId, itemId))
+
+export const listLovedItemParticipantIds = async (itemRow: LovedItemRow, event: H3Event): Promise<string[]> => {
+  const [sharedWith, sectionParticipantIds] = await Promise.all([
+    listItemSharedWith(itemRow.id, event),
+    listSectionParticipantIds(itemRow.userId, event),
+  ])
+  return getParticipantIds({ itemRow, sharedWith, sectionParticipantIds })
+}
+
 const getLovedItemAccess = async (itemId: string, viewerId: string, forbiddenKey: ErrorKey, event: H3Event): Promise<LovedItemAccess> => {
   const db = useDatabase(event)
   const [found] = await db
     .select({ itemRow: lovedItem, ownerUsername: user.username })
     .from(lovedItem)
     .innerJoin(user, eq(lovedItem.userId, user.id))
-    .where(eq(lovedItem.id, itemId))
+    .where(and(eq(lovedItem.id, itemId), isNull(lovedItem.deletedAt)))
     .limit(1)
 
   if (!found) {
@@ -107,11 +123,7 @@ const getLovedItemAccess = async (itemId: string, viewerId: string, forbiddenKey
   }
 
   const [sharedWith, sectionParticipantIds] = await Promise.all([
-    db
-      .select({ id: user.id, username: user.username })
-      .from(lovedItemShare)
-      .innerJoin(user, eq(lovedItemShare.sharedWithId, user.id))
-      .where(eq(lovedItemShare.itemId, itemId)),
+    listItemSharedWith(itemId, event),
     listSectionParticipantIds(found.itemRow.userId, event),
   ])
 
@@ -128,7 +140,7 @@ const getLovedItemAccess = async (itemId: string, viewerId: string, forbiddenKey
   return { ...found, sharedWith, sectionParticipantIds, isOwner }
 }
 
-const isVisibleTo = (db: Database, viewerId: string) => or(
+export const canAccessLovedItem = (db: Database, viewerId: string) => or(
   eq(lovedItem.userId, viewerId),
   inArray(lovedItem.id, db.select({ itemId: lovedItemShare.itemId }).from(lovedItemShare).where(eq(lovedItemShare.sharedWithId, viewerId))),
   inArray(lovedItem.userId, db.select({ ownerId: lovedShare.ownerId }).from(lovedShare).where(eq(lovedShare.sharedWithId, viewerId))),
@@ -136,7 +148,7 @@ const isVisibleTo = (db: Database, viewerId: string) => or(
 
 export const listLovedItems = async (viewerId: string, event: H3Event): Promise<LovedItem[]> => {
   const db = useDatabase(event)
-  const isVisibleItem = isVisibleTo(db, viewerId)
+  const isVisibleItem = and(isNull(lovedItem.deletedAt), canAccessLovedItem(db, viewerId))
 
   const [itemRows, shareRows] = await Promise.all([
     db
@@ -212,6 +224,7 @@ export const createLovedItem = async (actor: User, payload: CreateLovedItemPaylo
     tags: normalizeLovedTags(payload.tags ?? []),
     createdAt: now,
     updatedAt: now,
+    ...NOT_DELETED,
   }
 
   const db = useDatabase(event)
@@ -220,7 +233,7 @@ export const createLovedItem = async (actor: User, payload: CreateLovedItemPaylo
     ...buildItemShareInserts(db, itemRow.id, sharedWith, now),
   ])
 
-  await notifyItemParticipants(event, actor, itemRow, getParticipantIds({ itemRow, sharedWith, sectionParticipantIds }), 'loved_created')
+  await notifyLovedItemParticipants(event, actor, itemRow, getParticipantIds({ itemRow, sharedWith, sectionParticipantIds }), 'loved_created')
 
   return toLovedItem(itemRow, actor.username, sharedWith, actor.id)
 }
@@ -263,9 +276,9 @@ export const updateLovedItem = async (actor: User, itemId: string, payload: Upda
   const currentIds = getParticipantIds({ ...access, sharedWith })
 
   await Promise.all([
-    notifyItemParticipants(event, actor, updatedRow, previousIds.filter(userId => currentIds.includes(userId)), 'loved_updated'),
-    notifyItemParticipants(event, actor, updatedRow, currentIds.filter(userId => !previousIds.includes(userId)), 'loved_created'),
-    notifyItemParticipants(event, actor, access.itemRow, previousIds.filter(userId => !currentIds.includes(userId)), 'loved_unshared'),
+    notifyLovedItemParticipants(event, actor, updatedRow, previousIds.filter(userId => currentIds.includes(userId)), 'loved_updated'),
+    notifyLovedItemParticipants(event, actor, updatedRow, currentIds.filter(userId => !previousIds.includes(userId)), 'loved_created'),
+    notifyLovedItemParticipants(event, actor, access.itemRow, previousIds.filter(userId => !currentIds.includes(userId)), 'loved_unshared'),
   ])
 
   return toLovedItem(updatedRow, access.ownerUsername, sharedWith, actor.id)
@@ -274,7 +287,13 @@ export const updateLovedItem = async (actor: User, itemId: string, payload: Upda
 export const deleteLovedItem = async (actor: User, itemId: string, event: H3Event): Promise<void> => {
   const access = await getLovedItemAccess(itemId, actor.id, ERROR_KEYS.INSUFFICIENT_PERMISSIONS_DELETE, event)
 
-  await useDatabase(event).delete(lovedItem).where(eq(lovedItem.id, itemId))
+  const [deletedRow] = await useDatabase(event)
+    .update(lovedItem)
+    .set(createDeletion(actor.id))
+    .where(and(eq(lovedItem.id, itemId), isNull(lovedItem.deletedAt)))
+    .returning({ id: lovedItem.id })
 
-  await notifyItemParticipants(event, actor, access.itemRow, getParticipantIds(access), 'loved_deleted')
+  if (deletedRow) {
+    await notifyLovedItemParticipants(event, actor, access.itemRow, getParticipantIds(access), 'loved_deleted')
+  }
 }

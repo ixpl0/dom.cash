@@ -1,7 +1,7 @@
 import type { APIRequestContext } from '@playwright/test'
 import { test, expect } from '../../fixtures'
 import { cleanupUserData, registerUser } from '../../helpers/auth'
-import { acceptConfirmModal } from '../../helpers/confirmation'
+import { returnDeletedItem } from '../../helpers/confirmation'
 import { createTestEmail } from '../../helpers/users'
 import { waitForHydration } from '../../helpers/wait-for-hydration'
 
@@ -167,17 +167,19 @@ test.describe('Loved page', () => {
     await expect(page.getByTestId('loved-card').filter({ hasText: 'Tea' }).getByTestId('loved-card-note-toggle')).toHaveCount(0)
   })
 
-  test('deletes a thing after confirmation', async ({ page, request }) => {
+  test('deletes a thing at once and returns it with its tags', async ({ page, request }) => {
     await createLovedItemThroughApi(request, { title: 'Old sneakers', tags: ['shoes'] })
     await page.goto('/loved')
     await waitForHydration(page)
 
     await page.getByTestId('loved-card').filter({ hasText: 'Old sneakers' }).getByTestId('loved-card-delete-button').click()
-    await acceptConfirmModal(page)
 
     await expect(page.getByTestId('loved-card')).toHaveCount(0)
     await expect(page.getByTestId('loved-tag-filter')).toHaveCount(0)
     await expect(page.getByTestId('loved-empty-state')).toBeVisible()
+
+    await returnDeletedItem(page)
+    await expect(page.getByTestId('loved-card').filter({ hasText: 'Old sneakers' }).getByTestId('loved-card-tag')).toHaveText(['#shoes'])
   })
 
   test('shares a thing with a connection, who sees it as shared', async ({ page, browser, workerCredentials }) => {

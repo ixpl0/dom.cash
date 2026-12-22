@@ -114,6 +114,7 @@
         <button
           type="button"
           class="btn btn-ghost btn-sm text-error"
+          :disabled="isDeleting"
           data-testid="docs-photo-viewer-delete"
           @click="handleDelete"
         >
@@ -142,6 +143,7 @@ const { t, locale } = useI18n()
 const isLoading = ref(true)
 const isShowingPreview = ref(false)
 const isCopying = ref(false)
+const isDeleting = ref(false)
 
 const isOpen = computed(() => docsModalsStore.photoViewer.isOpen)
 
@@ -203,9 +205,15 @@ const handleDelete = async (): Promise<void> => {
   }
 
   const deletedIndex = imageIndex.value
+  isDeleting.value = true
 
-  if (!await deleteImage(image.value.id)) {
-    return
+  try {
+    if (!await deleteImage(image.value.id)) {
+      return
+    }
+  }
+  finally {
+    isDeleting.value = false
   }
 
   const nextImage = images.value[Math.min(deletedIndex, images.value.length - 1)]

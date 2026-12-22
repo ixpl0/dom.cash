@@ -1,6 +1,6 @@
-import { asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 import { createError, type H3Event } from 'h3'
-import { useDatabase } from '~~/server/db'
+import { useDatabase, type Database } from '~~/server/db'
 import { docDocument, docFolder, docFolderShare, docImage, user, type DocFolder, type DocImageRow } from '~~/server/db/schema'
 import { resolveConnections, resolveSharedUsers } from '~~/server/services/connections'
 import { getFolderAccess, getParticipantIds, isFolderVisibleTo } from '~~/server/services/docs/access'
@@ -8,13 +8,12 @@ import { toDocDocument, toFolderSummary } from '~~/server/services/docs/mappers'
 import { notifyDocsParticipants } from '~~/server/services/docs/notifications'
 import { isRecognitionAvailable } from '~~/server/services/docs/recognizer'
 import { deleteStoredPrefixes, getFolderStoragePrefix } from '~~/server/services/docs/storage'
+import { createDeletion, NOT_DELETED } from '~~/server/services/trash/common'
 import { chunkArray, getRowsPerInsertStatement } from '~~/server/utils/d1-limits'
 import { groupBy } from '~~/server/utils/group-by'
 import type { User } from '~~/shared/types'
 import type { CreateDocFolderPayload, DocFolderDetails, DocFolderSummary, DocParticipant, UpdateDocFolderPayload } from '~~/shared/types/docs'
 import { ERROR_KEYS } from '~~/shared/utils/shared/error-keys'
-
-type Database = ReturnType<typeof useDatabase>
 
 const buildShareInserts = (db: Database, folderId: string, sharedUsers: readonly DocParticipant[], createdAt: Date) =>
   chunkArray(
@@ -26,7 +25,7 @@ const listDocumentHeadings = (db: Database, folderId: string) =>
   db
     .select({ title: docDocument.title, expiresOn: docDocument.expiresOn })
     .from(docDocument)
-    .where(eq(docDocument.folderId, folderId))
+    .where(and(eq(docDocument.folderId, folderId), isNull(docDocument.deletedAt)))
     .orderBy(asc(docDocument.createdAt), asc(docDocument.id))
 
 export const listFolders = async (viewerId: string, event: H3Event): Promise<DocFolderSummary[]> => {
@@ -49,7 +48,7 @@ export const listFolders = async (viewerId: string, event: H3Event): Promise<Doc
     db
       .select({ folderId: docDocument.folderId, title: docDocument.title, expiresOn: docDocument.expiresOn })
       .from(docDocument)
-      .where(inArray(docDocument.folderId, visibleFolderIds()))
+      .where(and(inArray(docDocument.folderId, visibleFolderIds()), isNull(docDocument.deletedAt)))
       .orderBy(asc(docDocument.createdAt), asc(docDocument.id)),
   ])
 
@@ -73,13 +72,13 @@ export const getFolderDetails = async (viewer: User, folderId: string, event: H3
     db
       .select()
       .from(docDocument)
-      .where(eq(docDocument.folderId, folderId))
+      .where(and(eq(docDocument.folderId, folderId), isNull(docDocument.deletedAt)))
       .orderBy(asc(docDocument.createdAt), asc(docDocument.id)),
     db
       .select({ imageRow: docImage })
       .from(docImage)
       .innerJoin(docDocument, eq(docImage.documentId, docDocument.id))
-      .where(eq(docDocument.folderId, folderId))
+      .where(and(eq(docDocument.folderId, folderId), isNull(docDocument.deletedAt), isNull(docImage.deletedAt)))
       .orderBy(asc(docImage.position), asc(docImage.createdAt)),
   ])
 
@@ -101,6 +100,7 @@ export const createFolder = async (actor: User, payload: CreateDocFolderPayload,
     name: payload.name,
     createdAt: now,
     updatedAt: now,
+    ...NOT_DELETED,
   }
 
   const db = useDatabase(event)
@@ -182,8 +182,15 @@ export const updateFolder = async (actor: User, folderId: string, payload: Updat
 export const deleteFolder = async (actor: User, folderId: string, event: H3Event): Promise<void> => {
   const access = await getFolderAccess(folderId, actor.id, event)
 
-  await useDatabase(event).delete(docFolder).where(eq(docFolder.id, folderId))
-  await deleteStoredPrefixes(event, [getFolderStoragePrefix(folderId)])
+  const [deletedRow] = await useDatabase(event)
+    .update(docFolder)
+    .set(createDeletion(actor.id))
+    .where(and(eq(docFolder.id, folderId), isNull(docFolder.deletedAt)))
+    .returning({ id: docFolder.id })
+
+  if (!deletedRow) {
+    return
+  }
 
   await notifyDocsParticipants(event, actor, {
     ownerId: access.folderRow.userId,

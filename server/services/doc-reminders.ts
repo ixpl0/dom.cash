@@ -1,4 +1,4 @@
-import { and, asc, between, eq } from 'drizzle-orm'
+import { and, asc, between, eq, isNull } from 'drizzle-orm'
 import type { Database } from '~~/server/db'
 import { docDocument, docFolder, type TodoDigestSettingsRow } from '~~/server/db/schema'
 import { runDailyPush, type DailyPushRunResult } from '~~/server/services/daily-push'
@@ -26,6 +26,7 @@ const listExpiringDocuments = async (userId: string, today: string, database: Da
     .innerJoin(docFolder, eq(docDocument.folderId, docFolder.id))
     .where(and(
       isFolderVisibleTo(database, userId),
+      isNull(docDocument.deletedAt),
       between(docDocument.expiresOn, today, addDaysToPlainDate(today, DOC_REMINDER_LOOKAHEAD_DAYS)),
     ))
     .orderBy(asc(docDocument.expiresOn), asc(docDocument.title))

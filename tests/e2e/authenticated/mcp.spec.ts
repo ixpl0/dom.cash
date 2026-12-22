@@ -202,7 +202,7 @@ test.describe('Claude access', () => {
     expect(items.map(({ title }) => title)).toEqual(['Pollock with garlic'])
   })
 
-  test('changing tasks is allowed apart from changing Loved and lets Claude add, complete and delete a task', async ({ page, request }) => {
+  test('changing tasks is allowed apart from changing Loved and lets Claude add, complete, delete and restore a task', async ({ page, request }) => {
     const clientId = await registerClaude(request)
     const verifier = createVerifier()
     await catchClaudeCallback(page)
@@ -237,6 +237,12 @@ test.describe('Claude access', () => {
     await waitForHydration(page)
     await expect(page.getByTestId('todo-add-button')).toBeVisible()
     await expect(card).toHaveCount(0)
+
+    expect(await callTool(request, tokens.access_token, 'list_deleted_tasks', {})).toMatchObject({ count: 1, tasks: [{ id: added.id, text: 'Water the plants' }] })
+    expect(await callTool(request, tokens.access_token, 'restore_task', { id: added.id })).toEqual({ restored: true })
+    await page.reload()
+    await waitForHydration(page)
+    await expect(card.getByTestId('todo-card-content')).toHaveText('Water the plants')
   })
 
   test('a denied request sends Claude an error and no code', async ({ page, request }) => {

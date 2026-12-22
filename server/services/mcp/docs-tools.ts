@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm'
+import { and, asc, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 import { useDatabase } from '~~/server/db'
 import { docDocument, docFolder } from '~~/server/db/schema'
@@ -17,7 +17,7 @@ const listVisibleDocuments = ({ event, user }: McpContext) => {
     .select({ folderName: docFolder.name, title: docDocument.title, fields: docDocument.fields, expiresOn: docDocument.expiresOn })
     .from(docDocument)
     .innerJoin(docFolder, eq(docDocument.folderId, docFolder.id))
-    .where(isFolderVisibleTo(db, user.id))
+    .where(and(isFolderVisibleTo(db, user.id), isNull(docDocument.deletedAt)))
     .orderBy(asc(docFolder.createdAt), asc(docFolder.id), asc(docDocument.createdAt), asc(docDocument.id))
 }
 

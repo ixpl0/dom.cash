@@ -4,6 +4,7 @@ import { useDatabase, type Database } from '~~/server/db'
 import { todo, todoShare, user } from '~~/server/db/schema'
 import { resolveConnections, resolveSharedUsers } from '~~/server/services/connections'
 import { sendNotification, type NotificationType } from '~~/server/services/notifications'
+import { createDeletion, NOT_DELETED } from '~~/server/services/trash/common'
 import { chunkArray, getRowsPerInsertStatement } from '~~/server/utils/d1-limits'
 import type { User } from '~~/shared/types'
 import type { CreateTodoPayload, TodoCompletionPayload, TodoConnection, TodoListItem, UpdateTodoPayload } from '~~/shared/types/todo'
@@ -39,7 +40,7 @@ const toTodoListItem = (todoRow: TodoRow, ownerUsername: string, sharedWith: Tod
 const getParticipantIds = ({ todoRow, sharedWith }: Pick<TodoAccess, 'todoRow' | 'sharedWith'>): string[] =>
   [todoRow.userId, ...sharedWith.map(participant => participant.id)]
 
-const notifyParticipants = async (
+export const notifyTodoParticipants = async (
   event: H3Event,
   actor: User,
   todoRow: TodoRow,
@@ -63,7 +64,17 @@ const notifyParticipants = async (
   })))
 }
 
-const buildShareInserts = (db: ReturnType<typeof useDatabase>, todoId: string, sharedUsers: readonly TodoConnection[], createdAt: Date) =>
+const listSharedWith = (db: Database, todoId: string): Promise<TodoConnection[]> =>
+  db
+    .select({ id: user.id, username: user.username })
+    .from(todoShare)
+    .innerJoin(user, eq(todoShare.sharedWithId, user.id))
+    .where(eq(todoShare.todoId, todoId))
+
+export const listTodoParticipantIds = async (todoRow: TodoRow, event: H3Event): Promise<string[]> =>
+  getParticipantIds({ todoRow, sharedWith: await listSharedWith(useDatabase(event), todoRow.id) })
+
+const buildShareInserts = (db: Database, todoId: string, sharedUsers: readonly TodoConnection[], createdAt: Date) =>
   chunkArray(
     sharedUsers.map(sharedUser => ({ id: crypto.randomUUID(), todoId, sharedWithId: sharedUser.id, createdAt })),
     getRowsPerInsertStatement(todoShare),
@@ -75,7 +86,7 @@ const getTodoAccess = async (todoId: string, viewerId: string, forbiddenKey: Err
     .select({ todoRow: todo, ownerUsername: user.username })
     .from(todo)
     .innerJoin(user, eq(todo.userId, user.id))
-    .where(eq(todo.id, todoId))
+    .where(and(eq(todo.id, todoId), isNull(todo.deletedAt)))
     .limit(1)
 
   if (!found) {
@@ -85,12 +96,7 @@ const getTodoAccess = async (todoId: string, viewerId: string, forbiddenKey: Err
     })
   }
 
-  const sharedWith = await db
-    .select({ id: user.id, username: user.username })
-    .from(todoShare)
-    .innerJoin(user, eq(todoShare.sharedWithId, user.id))
-    .where(eq(todoShare.todoId, todoId))
-
+  const sharedWith = await listSharedWith(db, todoId)
   const isOwner = found.todoRow.userId === viewerId
 
   if (!isOwner && !sharedWith.some(participant => participant.id === viewerId)) {
@@ -103,10 +109,12 @@ const getTodoAccess = async (todoId: string, viewerId: string, forbiddenKey: Err
   return { ...found, sharedWith, isOwner }
 }
 
-export const isVisibleTo = (db: Database, viewerId: string) => or(
+export const canAccessTodo = (db: Database, viewerId: string) => or(
   eq(todo.userId, viewerId),
   inArray(todo.id, db.select({ todoId: todoShare.todoId }).from(todoShare).where(eq(todoShare.sharedWithId, viewerId))),
 )
+
+export const isVisibleTo = (db: Database, viewerId: string) => and(isNull(todo.deletedAt), canAccessTodo(db, viewerId))
 
 export const listTodos = async (viewerId: string, event: H3Event): Promise<TodoListItem[]> => {
   const db = useDatabase(event)
@@ -166,6 +174,7 @@ export const createTodo = async (actor: User, payload: CreateTodoPayload, event:
     recurrence: payload.recurrence ?? null,
     createdAt: now,
     updatedAt: now,
+    ...NOT_DELETED,
   }
 
   const db = useDatabase(event)
@@ -174,7 +183,7 @@ export const createTodo = async (actor: User, payload: CreateTodoPayload, event:
     ...buildShareInserts(db, todoRow.id, sharedWith, now),
   ])
 
-  await notifyParticipants(event, actor, todoRow, sharedWith.map(sharedUser => sharedUser.id), 'todo_created')
+  await notifyTodoParticipants(event, actor, todoRow, sharedWith.map(sharedUser => sharedUser.id), 'todo_created')
 
   return toTodoListItem(todoRow, actor.username, sharedWith, actor.id)
 }
@@ -218,8 +227,8 @@ export const updateTodo = async (actor: User, todoId: string, payload: UpdateTod
   const currentIds = new Set(getParticipantIds({ todoRow: access.todoRow, sharedWith }))
 
   await Promise.all([
-    notifyParticipants(event, actor, updatedRow, previousIds.filter(userId => currentIds.has(userId)), 'todo_updated'),
-    notifyParticipants(event, actor, access.todoRow, previousIds.filter(userId => !currentIds.has(userId)), 'todo_unshared'),
+    notifyTodoParticipants(event, actor, updatedRow, previousIds.filter(userId => currentIds.has(userId)), 'todo_updated'),
+    notifyTodoParticipants(event, actor, access.todoRow, previousIds.filter(userId => !currentIds.has(userId)), 'todo_unshared'),
   ])
 
   return toTodoListItem(updatedRow, access.ownerUsername, sharedWith, actor.id)
@@ -255,7 +264,7 @@ export const setTodoCompletion = async (
   const [updatedRow] = await useDatabase(event)
     .update(todo)
     .set(getCompletionChanges(todoRow, isCompleted, new Date()))
-    .where(and(eq(todo.id, todoId), hasStoredPlannedDate(todoRow.plannedDate)))
+    .where(and(eq(todo.id, todoId), isNull(todo.deletedAt), hasStoredPlannedDate(todoRow.plannedDate)))
     .returning()
 
   if (!updatedRow) {
@@ -263,7 +272,7 @@ export const setTodoCompletion = async (
     return toTodoListItem(current.todoRow, current.ownerUsername, current.sharedWith, actor.id)
   }
 
-  await notifyParticipants(event, actor, todoRow, getParticipantIds(access), 'todo_toggled', updatedRow.isCompleted ?? false)
+  await notifyTodoParticipants(event, actor, todoRow, getParticipantIds(access), 'todo_toggled', updatedRow.isCompleted ?? false)
 
   return toTodoListItem(updatedRow, ownerUsername, sharedWith, actor.id)
 }
@@ -271,7 +280,13 @@ export const setTodoCompletion = async (
 export const deleteTodo = async (actor: User, todoId: string, event: H3Event): Promise<void> => {
   const access = await getTodoAccess(todoId, actor.id, ERROR_KEYS.INSUFFICIENT_PERMISSIONS_DELETE, event)
 
-  await useDatabase(event).delete(todo).where(eq(todo.id, todoId))
+  const [deletedRow] = await useDatabase(event)
+    .update(todo)
+    .set(createDeletion(actor.id))
+    .where(and(eq(todo.id, todoId), isNull(todo.deletedAt)))
+    .returning({ id: todo.id })
 
-  await notifyParticipants(event, actor, access.todoRow, getParticipantIds(access), 'todo_deleted')
+  if (deletedRow) {
+    await notifyTodoParticipants(event, actor, access.todoRow, getParticipantIds(access), 'todo_deleted')
+  }
 }

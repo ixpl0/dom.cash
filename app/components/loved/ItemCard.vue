@@ -121,7 +121,7 @@ const emit = defineEmits<{
 
 const lovedStore = useLovedStore()
 const lovedModalsStore = useLovedModalsStore()
-const { confirm } = useConfirmation()
+const { offerRestore } = useTrashActions()
 const { toast } = useToast()
 const { t } = useI18n()
 const { formatError } = useServerError()
@@ -129,6 +129,7 @@ const { formatError } = useServerError()
 const noteElement = ref<HTMLElement | null>(null)
 const isNoteExpanded = ref(false)
 const isNoteOverflowing = ref(false)
+const isDeleting = ref(false)
 
 const urlHost = computed(() => props.item.url ? getLovedUrlHost(props.item.url) : '')
 
@@ -158,23 +159,22 @@ onBeforeUnmount(() => {
 })
 
 const handleDelete = async (): Promise<void> => {
-  const isConfirmed = await confirm({
-    title: t('loved.delete.title'),
-    message: t('loved.delete.message', { title: props.item.title }),
-    variant: 'danger',
-    confirmText: t('loved.delete.confirm'),
-    icon: 'heroicons:trash',
-  })
-
-  if (!isConfirmed) {
+  if (isDeleting.value) {
     return
   }
 
+  const { id } = props.item
+  isDeleting.value = true
+
   try {
-    await lovedStore.deleteItem(props.item.id)
+    await lovedStore.deleteItem(id)
+    offerRestore({ kind: 'loved', id })
   }
   catch (error) {
     toast({ type: 'error', message: formatError(error, t('loved.errors.deleteFailed')) })
+  }
+  finally {
+    isDeleting.value = false
   }
 }
 </script>

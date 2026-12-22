@@ -3,9 +3,11 @@ import { sendDocReminders } from '~~/server/services/doc-reminders'
 import { fillPendingExpiryDates } from '~~/server/services/docs/pending-expiry'
 import { getPushSender } from '~~/server/services/push'
 import { sendTodoDigests } from '~~/server/services/todo-digest'
+import { eraseExpiredTrash } from '~~/server/services/trash/erasure'
+import type { CloudflareEnv } from '~~/server/types/cloudflare'
 import { secureLog } from '~~/server/utils/secure-logger'
 
-const hasDatabaseBinding = (env: unknown): env is { DB: D1Database } =>
+const hasDatabaseBinding = (env: unknown): env is CloudflareEnv =>
   typeof env === 'object' && env !== null && 'DB' in env
 
 const runJob = async (name: string, run: () => Promise<object>): Promise<void> => {
@@ -37,5 +39,6 @@ export default defineNitroPlugin((nitroApp) => {
     }
 
     await runJob('expiry dates of saved documents', () => fillPendingExpiryDates(database))
+    await runJob('old trash', () => eraseExpiredTrash(database, env.DOCS_BUCKET, now))
   })
 })

@@ -100,23 +100,6 @@ test.describe('Confirmation Modal Tests', () => {
     await expect(entries).toHaveCount(1)
   })
 
-  test('should show confirmation modal when deleting month', async ({ page }) => {
-    await initBudget(page, 'simple')
-
-    const deleteButtons = page.getByTestId('delete-month-button')
-    await expect(deleteButtons).toHaveCount(1)
-
-    await deleteButtons.first().click()
-
-    const confirmModal = page.getByTestId('confirmation-modal')
-    await expect(confirmModal).toBeVisible()
-
-    await cancelConfirmModal(page)
-
-    await expect(page.getByTestId('budget-month')).toHaveCount(1)
-    await expect(confirmModal).not.toBeVisible()
-  })
-
   test('should show different modal variants with appropriate styling', async ({ page }) => {
     await initBudget(page, 'simple')
 

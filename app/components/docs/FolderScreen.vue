@@ -131,7 +131,7 @@ const props = defineProps<Props>()
 
 const docsStore = useDocsStore()
 const docsModalsStore = useDocsModalsStore()
-const { confirmFolderDeletion, deleteFolder } = useDocsActions()
+const { deleteFolder } = useDocsActions()
 const { formatError } = useServerError()
 const { t } = useI18n()
 
@@ -144,7 +144,7 @@ const isLoading = computed(() => !details.value && docsStore.detailsError?.folde
 const loadErrorMessage = computed(() => formatError(docsStore.detailsError, t('docs.folder.notFound')))
 
 const handleDelete = async (): Promise<void> => {
-  if (!details.value || !await confirmFolderDeletion(details.value.folder)) {
+  if (!details.value || isLeaving.value) {
     return
   }
 

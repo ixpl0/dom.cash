@@ -1,4 +1,4 @@
-import { and, count, eq, sql } from 'drizzle-orm'
+import { and, count, eq, isNull, sql } from 'drizzle-orm'
 import { createError, type H3Event } from 'h3'
 import { useDatabase } from '~~/server/db'
 import { docDocument, docImage } from '~~/server/db/schema'
@@ -7,6 +7,7 @@ import { loadDocument } from '~~/server/services/docs/documents'
 import { notifyDocsParticipants } from '~~/server/services/docs/notifications'
 import type { RecognitionImageReader } from '~~/server/services/docs/recognizer'
 import { deleteStoredImages, getImageStorageKey, useDocsBucket, type StoredImageLocation } from '~~/server/services/docs/storage'
+import { createDeletion } from '~~/server/services/trash/common'
 import type { DocsBucketObjectBody } from '~~/server/types/cloudflare'
 import { detectImageContentType } from '~~/server/utils/image-type'
 import { secureLog } from '~~/server/utils/secure-logger'
@@ -39,7 +40,12 @@ const splitUpload = (body: Uint8Array, { originalSize, previewSize, thumbnailSiz
   }
 }
 
-const notifyImagesChanged = (event: H3Event, actor: User, access: DocDocumentAccess, documentTitle: string): Promise<void> =>
+export const notifyImagesChanged = (
+  event: H3Event,
+  actor: User,
+  access: Pick<DocDocumentAccess, 'folderRow' | 'sharedWith'>,
+  documentTitle: string,
+): Promise<void> =>
   notifyDocsParticipants(event, actor, {
     ownerId: access.folderRow.userId,
     recipientIds: getParticipantIds(access),
@@ -67,6 +73,17 @@ const storeUploadParts = async (event: H3Event, location: StoredImageLocation, c
   }
 }
 
+export const assertRoomForImage = async (documentId: string, event: H3Event): Promise<void> => {
+  const [imageCount] = await useDatabase(event)
+    .select({ total: count() })
+    .from(docImage)
+    .where(and(eq(docImage.documentId, documentId), isNull(docImage.deletedAt)))
+
+  if ((imageCount?.total ?? 0) >= DOC_MAX_IMAGES) {
+    throw invalidUpload(ERROR_KEYS.DOCS_TOO_MANY_IMAGES)
+  }
+}
+
 export const addImage = async (
   actor: User,
   documentId: string,
@@ -75,15 +92,7 @@ export const addImage = async (
   event: H3Event,
 ): Promise<DocImageUploadResult> => {
   const access = await getDocumentAccess(documentId, actor.id, event)
-  const db = useDatabase(event)
-  const [imageCount] = await db
-    .select({ total: count() })
-    .from(docImage)
-    .where(eq(docImage.documentId, documentId))
-
-  if ((imageCount?.total ?? 0) >= DOC_MAX_IMAGES) {
-    throw invalidUpload(ERROR_KEYS.DOCS_TOO_MANY_IMAGES)
-  }
+  await assertRoomForImage(documentId, event)
 
   const parts = splitUpload(body, query)
   const contentType = detectImageContentType(parts.original)
@@ -97,6 +106,7 @@ export const addImage = async (
   const location: StoredImageLocation = { folderId: access.folderRow.id, documentId, imageId: crypto.randomUUID() }
   await storeUploadParts(event, location, contentType, parts)
 
+  const db = useDatabase(event)
   const now = new Date()
 
   try {
@@ -128,14 +138,14 @@ export const addImage = async (
 
 export const deleteImage = async (actor: User, imageId: string, event: H3Event): Promise<DocDocument> => {
   const access = await getImageAccess(imageId, actor.id, event)
-  const { documentRow, folderRow } = access
+  const { documentRow } = access
   const db = useDatabase(event)
+  const deletion = createDeletion(actor.id)
 
   await db.batch([
-    db.delete(docImage).where(eq(docImage.id, imageId)),
-    db.update(docDocument).set({ updatedAt: new Date() }).where(eq(docDocument.id, documentRow.id)),
+    db.update(docImage).set(deletion).where(and(eq(docImage.id, imageId), isNull(docImage.deletedAt))),
+    db.update(docDocument).set({ updatedAt: deletion.deletedAt }).where(eq(docDocument.id, documentRow.id)),
   ])
-  await deleteStoredImages(event, [{ folderId: folderRow.id, documentId: documentRow.id, imageId }])
 
   await notifyImagesChanged(event, actor, access, documentRow.title)
 
@@ -153,7 +163,7 @@ export const reorderImages = async (actor: User, documentId: string, imageIds: r
   const currentImages = await db
     .select({ id: docImage.id })
     .from(docImage)
-    .where(eq(docImage.documentId, documentId))
+    .where(and(eq(docImage.documentId, documentId), isNull(docImage.deletedAt)))
 
   if (!isSameImageSet(imageIds, new Set(currentImages.map(({ id }) => id)))) {
     throw invalidUpload(ERROR_KEYS.DOCS_INVALID_IMAGE_ORDER)

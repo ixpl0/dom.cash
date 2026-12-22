@@ -59,9 +59,10 @@
         <button
           type="button"
           class="btn btn-error btn-xs"
+          :disabled="deletingImageId !== null"
           :aria-label="t('docs.document.removePhoto')"
           data-testid="docs-photo-delete"
-          @click="deleteImage(image.id)"
+          @click="handleDelete(image.id)"
         >
           <Icon
             name="heroicons:trash"
@@ -118,11 +119,23 @@ const { deleteImage, runAction } = useDocsActions()
 const { t } = useI18n()
 
 const isReordering = ref(false)
+const deletingImageId = ref<string | null>(null)
 
 const pendingUploadCount = computed(() => {
   const activity = docsStore.getActivity(props.document.id)
   return activity ? Math.max(0, activity.uploadTotal - activity.uploadDone) : 0
 })
+
+const handleDelete = async (imageId: string): Promise<void> => {
+  deletingImageId.value = imageId
+
+  try {
+    await deleteImage(imageId)
+  }
+  finally {
+    deletingImageId.value = null
+  }
+}
 
 const movePhoto = async (index: number, offset: number): Promise<void> => {
   const imageIds = props.document.images.map(({ id }) => id)

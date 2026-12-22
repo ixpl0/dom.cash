@@ -236,7 +236,7 @@ const props = defineProps<Props>()
 
 const docsStore = useDocsStore()
 const docsModalsStore = useDocsModalsStore()
-const { confirmDocumentDeletion, copyAllFields, deleteDocument, getDocumentTitle, runAction } = useDocsActions()
+const { copyAllFields, deleteDocument, getDocumentTitle, runAction } = useDocsActions()
 const { confirmDiscardChanges } = useUnsavedChanges()
 const { formatError } = useServerError()
 const { t } = useI18n()
@@ -330,7 +330,7 @@ const saveChanges = async (): Promise<void> => {
 }
 
 const handleDelete = async (): Promise<void> => {
-  if (!document.value || !await confirmDocumentDeletion(document.value)) {
+  if (!document.value || isLeaving.value) {
     return
   }
 

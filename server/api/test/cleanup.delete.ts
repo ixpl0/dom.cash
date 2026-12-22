@@ -1,6 +1,6 @@
 import { inArray, or, sql } from 'drizzle-orm'
 import { useDatabase } from '~~/server/db'
-import { appSettings, budgetShare, docFolder, docFolderShare, emailVerificationCode, entry, lovedItem, lovedItemShare, lovedShare, month, oauthAuthorizationCode, oauthGrant, plan, pushSubscription, session, todo, todoDigestSettings, todoShare, user } from '~~/server/db/schema'
+import { appSettings, budgetShare, deletedMonth, docFolder, docFolderShare, emailVerificationCode, entry, lovedItem, lovedItemShare, lovedShare, month, oauthAuthorizationCode, oauthGrant, plan, pushSubscription, session, todo, todoDigestSettings, todoShare, user } from '~~/server/db/schema'
 import { deleteFolderFiles } from '~~/server/services/docs/folders'
 import { secureLog } from '~~/server/utils/secure-logger'
 import { isTestMode } from '~~/server/utils/test-mode'
@@ -33,6 +33,7 @@ export default defineEventHandler(async (event) => {
       db.delete(entry).where(inArray(entry.monthId, testMonthIds)),
       db.delete(month).where(inArray(month.userId, testUserIds)),
       db.delete(plan).where(inArray(plan.userId, testUserIds)),
+      db.delete(deletedMonth).where(inArray(deletedMonth.userId, testUserIds)),
       db.delete(todoShare).where(or(inArray(todoShare.todoId, testTodoIds), inArray(todoShare.sharedWithId, testUserIds))),
       db.delete(todo).where(inArray(todo.userId, testUserIds)),
       db.delete(lovedItemShare).where(or(inArray(lovedItemShare.itemId, testLovedItemIds), inArray(lovedItemShare.sharedWithId, testUserIds))),

@@ -1,11 +1,11 @@
-import { asc, count, eq } from 'drizzle-orm'
+import { and, asc, count, eq, isNull } from 'drizzle-orm'
 import { createError, type H3Event } from 'h3'
 import { useDatabase } from '~~/server/db'
 import { docDocument, docImage, type DocDocumentRow } from '~~/server/db/schema'
 import { getDocumentAccess, getFolderAccess, getParticipantIds } from '~~/server/services/docs/access'
 import { toDocDocument } from '~~/server/services/docs/mappers'
 import { notifyDocsParticipants } from '~~/server/services/docs/notifications'
-import { deleteStoredPrefixes, getDocumentStoragePrefix } from '~~/server/services/docs/storage'
+import { createDeletion, NOT_DELETED } from '~~/server/services/trash/common'
 import { DOC_MAX_DOCUMENTS } from '~~/shared/schemas/docs'
 import type { User } from '~~/shared/types'
 import type { CreateDocDocumentPayload, DocDocument, UpdateDocDocumentPayload } from '~~/shared/types/docs'
@@ -15,12 +15,12 @@ export const listDocumentImages = (event: H3Event, documentId: string) =>
   useDatabase(event)
     .select()
     .from(docImage)
-    .where(eq(docImage.documentId, documentId))
+    .where(and(eq(docImage.documentId, documentId), isNull(docImage.deletedAt)))
     .orderBy(asc(docImage.position), asc(docImage.createdAt))
 
 export const loadDocument = async (event: H3Event, documentId: string): Promise<DocDocument> => {
   const [[documentRow], imageRows] = await Promise.all([
-    useDatabase(event).select().from(docDocument).where(eq(docDocument.id, documentId)).limit(1),
+    useDatabase(event).select().from(docDocument).where(and(eq(docDocument.id, documentId), isNull(docDocument.deletedAt))).limit(1),
     listDocumentImages(event, documentId),
   ])
 
@@ -34,13 +34,11 @@ export const loadDocument = async (event: H3Event, documentId: string): Promise<
   return toDocDocument(documentRow, imageRows)
 }
 
-export const createDocument = async (actor: User, folderId: string, payload: CreateDocDocumentPayload, event: H3Event): Promise<DocDocument> => {
-  const access = await getFolderAccess(folderId, actor.id, event)
-  const db = useDatabase(event)
-  const [documentCount] = await db
+export const assertRoomForDocument = async (folderId: string, event: H3Event): Promise<void> => {
+  const [documentCount] = await useDatabase(event)
     .select({ total: count() })
     .from(docDocument)
-    .where(eq(docDocument.folderId, folderId))
+    .where(and(eq(docDocument.folderId, folderId), isNull(docDocument.deletedAt)))
 
   if ((documentCount?.total ?? 0) >= DOC_MAX_DOCUMENTS) {
     throw createError({
@@ -48,6 +46,11 @@ export const createDocument = async (actor: User, folderId: string, payload: Cre
       message: ERROR_KEYS.DOCS_TOO_MANY_DOCUMENTS,
     })
   }
+}
+
+export const createDocument = async (actor: User, folderId: string, payload: CreateDocDocumentPayload, event: H3Event): Promise<DocDocument> => {
+  const access = await getFolderAccess(folderId, actor.id, event)
+  await assertRoomForDocument(folderId, event)
 
   const now = new Date()
   const documentRow: DocDocumentRow = {
@@ -59,9 +62,10 @@ export const createDocument = async (actor: User, folderId: string, payload: Cre
     isExpiryPending: false,
     createdAt: now,
     updatedAt: now,
+    ...NOT_DELETED,
   }
 
-  await db.insert(docDocument).values(documentRow)
+  await useDatabase(event).insert(docDocument).values(documentRow)
 
   await notifyDocsParticipants(event, actor, {
     ownerId: access.folderRow.userId,
@@ -97,8 +101,15 @@ export const updateDocument = async (actor: User, documentId: string, payload: U
 export const deleteDocument = async (actor: User, documentId: string, event: H3Event): Promise<void> => {
   const access = await getDocumentAccess(documentId, actor.id, event)
 
-  await useDatabase(event).delete(docDocument).where(eq(docDocument.id, documentId))
-  await deleteStoredPrefixes(event, [getDocumentStoragePrefix(access.folderRow.id, documentId)])
+  const [deletedRow] = await useDatabase(event)
+    .update(docDocument)
+    .set(createDeletion(actor.id))
+    .where(and(eq(docDocument.id, documentId), isNull(docDocument.deletedAt)))
+    .returning({ id: docDocument.id })
+
+  if (!deletedRow) {
+    return
+  }
 
   await notifyDocsParticipants(event, actor, {
     ownerId: access.folderRow.userId,
