@@ -21,6 +21,9 @@ export const DOC_PREVIEW_MAX_VISUAL_TOKENS = 4784
 export const DOC_VISUAL_TOKEN_SIZE = 28
 export const DOC_THUMBNAIL_MAX_DIMENSION = 480
 
+export const DOC_EXPIRY_MIN_DATE = '1950-01-01'
+export const DOC_EXPIRY_MAX_DATE = '2150-12-31'
+
 export const DOC_IMAGE_VARIANTS = ['original', 'preview', 'thumbnail'] as const
 
 export const DOC_RECOGNITION_MODES = ['merge', 'replace'] as const
@@ -39,6 +42,8 @@ export const docFieldSchema = z.object({
 })
 
 export const docFieldsSchema = z.array(docFieldSchema).max(DOC_MAX_FIELDS)
+
+export const docExpiryDateSchema = z.iso.date().refine(date => date >= DOC_EXPIRY_MIN_DATE && date <= DOC_EXPIRY_MAX_DATE)
 
 const sharedWithUserIdsSchema = z.array(z.string()).max(DOC_MAX_SHARED_USERS)
 
@@ -60,11 +65,13 @@ export const createDocDocumentSchema = z.object({
 export const updateDocDocumentSchema = z.object({
   title: docTitleSchema.optional(),
   fields: docFieldsSchema.optional(),
+  expiresOn: docExpiryDateSchema.nullable().optional(),
 })
 
 export const docDocumentFormSchema = z.object({
   title: docTitleSchema,
   fields: docFieldsSchema,
+  expiresOn: docExpiryDateSchema.nullable(),
 })
 
 export const reorderDocImagesSchema = z.object({

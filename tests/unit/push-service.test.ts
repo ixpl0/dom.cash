@@ -1,69 +1,30 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { useDatabase } from '../../server/db'
-import { session, todo, todoShare, user } from '../../server/db/schema'
+import { todo, todoShare } from '../../server/db/schema'
 import { getPushPublicKey, getTodoDigestSettings, readVapidKeys, removePushDevice, savePushDevice, sendTestPush, updateTodoDigestSettings } from '../../server/services/push'
 import { sendTodoDigests } from '../../server/services/todo-digest'
-import type { AuthSession } from '../../server/utils/session'
-import type { PushOptions, PushResult, PushSender, PushTarget } from '../../server/utils/web-push'
 import { DEFAULT_TODO_DIGEST_SETTINGS } from '../../shared/schemas/push'
-import type { PushDevice, PushMessage } from '../../shared/types/push'
 import { encodeBase64Url } from '../../shared/utils/shared/base64url'
 import { ERROR_KEYS } from '../../shared/utils/shared/error-keys'
-import { createTestDatabase, type TestDatabase } from './helpers/test-database'
+import {
+  createDatabaseWithUsers,
+  createDevice,
+  createFakeSender,
+  FRIEND_ENDPOINT,
+  FRIEND_ID,
+  LAPTOP_ENDPOINT,
+  MOSCOW_NINE_AM,
+  NINE_AM_SETTINGS,
+  OWNER_ID,
+  PHONE_ENDPOINT,
+  readEndpoints,
+  subscribeUser,
+  toAuthSession,
+} from './helpers/push'
+import type { TestDatabase } from './helpers/test-database'
 
-interface SentPush {
-  endpoint: string
-  message: PushMessage
-  options: PushOptions
-}
-
-interface FakeSender {
-  send: PushSender
-  getSent: () => SentPush[]
-}
-
-const OWNER_ID = 'owner'
-const FRIEND_ID = 'friend'
-const MOSCOW_NINE_AM = new Date('2026-10-09T06:00:00Z')
 const MOSCOW_TODAY = '2026-10-09'
-const PHONE_ENDPOINT = 'https://fcm.googleapis.com/fcm/send/phone'
-const LAPTOP_ENDPOINT = 'https://fcm.googleapis.com/fcm/send/laptop'
-
-const toAuthSession = (userId: string, sessionId = `session-${userId}`): AuthSession => ({
-  sessionId,
-  user: { id: userId, username: `${userId}@example.com`, mainCurrency: 'USD', isAdmin: false },
-})
-
-const createDevice = (endpoint: string, overrides: Partial<PushDevice> = {}): PushDevice => ({
-  endpoint,
-  keys: { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' },
-  timeZone: 'Europe/Moscow',
-  locale: 'en',
-  ...overrides,
-})
-
-const createSessionRow = (userId: string, id = `session-${userId}`) => ({
-  id,
-  userId,
-  tokenHash: `hash-${id}`,
-  createdAt: new Date('2026-10-01T00:00:00Z'),
-  expiresAt: new Date('2026-12-30T00:00:00Z'),
-})
-
-const createDatabaseWithUsers = async (): Promise<TestDatabase> => {
-  const database = createTestDatabase()
-  const db = useDatabase(database.event)
-  await db.insert(user).values([OWNER_ID, FRIEND_ID].map(id => ({
-    id,
-    username: `${id}@example.com`,
-    passwordHash: 'hash',
-    mainCurrency: 'USD',
-    createdAt: new Date('2026-10-01T00:00:00Z'),
-  })))
-  await db.insert(session).values([createSessionRow(OWNER_ID), createSessionRow(FRIEND_ID)])
-  return database
-}
 
 const addTodo = async (database: TestDatabase, id: string, plannedDate: string | null, overrides: Partial<typeof todo.$inferInsert> = {}): Promise<void> => {
   await useDatabase(database.event).insert(todo).values({
@@ -78,20 +39,6 @@ const addTodo = async (database: TestDatabase, id: string, plannedDate: string |
   })
 }
 
-const createFakeSender = (resultFor: (target: PushTarget) => PushResult = () => ({ status: 201, isDelivered: true, isGone: false })): FakeSender => {
-  let sent: SentPush[] = []
-  return {
-    send: async (target, message, options) => {
-      sent = [...sent, { endpoint: target.endpoint, message: message as PushMessage, options }]
-      return resultFor(target)
-    },
-    getSent: () => sent,
-  }
-}
-
-const readEndpoints = (database: TestDatabase): string[] =>
-  database.sqlite.prepare('SELECT endpoint FROM push_subscription ORDER BY endpoint').all().map(row => String(row.endpoint))
-
 const readDeviceSettings = (database: TestDatabase, userId: string) =>
   ({ ...database.sqlite.prepare('SELECT time_zone AS timeZone, locale FROM todo_digest_settings WHERE user_id = ?').get(userId) })
 
@@ -101,13 +48,8 @@ const readSubscriptionOwners = (database: TestDatabase) =>
 const readLastSentDate = (database: TestDatabase, userId: string): unknown =>
   database.sqlite.prepare('SELECT last_sent_date AS lastSentDate FROM todo_digest_settings WHERE user_id = ?').get(userId)?.lastSentDate
 
-const NINE_AM_SETTINGS = { ...DEFAULT_TODO_DIGEST_SETTINGS, digestTime: 9 * 60 }
-
-const subscribeOwner = async (database: TestDatabase, settings = NINE_AM_SETTINGS): Promise<void> => {
-  const db = useDatabase(database.event)
-  await savePushDevice(toAuthSession(OWNER_ID), createDevice(PHONE_ENDPOINT), db, MOSCOW_NINE_AM)
-  await updateTodoDigestSettings(OWNER_ID, settings, db)
-}
+const subscribeOwner = (database: TestDatabase, settings = NINE_AM_SETTINGS): Promise<void> =>
+  subscribeUser(database, OWNER_ID, createDevice(PHONE_ENDPOINT), settings)
 
 const useVapidKeys = async (context: TestContext): Promise<void> => {
   const { privateKey, publicKey } = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign'])
@@ -368,7 +310,7 @@ test('sendTodoDigests sends shared tasks to every subscribed participant on all 
   const db = useDatabase(database.event)
   await subscribeOwner(database)
   await savePushDevice(toAuthSession(OWNER_ID), createDevice(LAPTOP_ENDPOINT), db, MOSCOW_NINE_AM)
-  await savePushDevice(toAuthSession(FRIEND_ID), createDevice('https://fcm.googleapis.com/fcm/send/friend', { timeZone: 'Asia/Yerevan' }), db, MOSCOW_NINE_AM)
+  await savePushDevice(toAuthSession(FRIEND_ID), createDevice(FRIEND_ENDPOINT, { timeZone: 'Asia/Yerevan' }), db, MOSCOW_NINE_AM)
   await addTodo(database, 'shared', `${MOSCOW_TODAY}T00:00`)
   await addTodo(database, 'private', `${MOSCOW_TODAY}T00:00`)
   await db.insert(todoShare).values({ id: 'share', todoId: 'shared', sharedWithId: FRIEND_ID, createdAt: new Date() })
@@ -378,7 +320,7 @@ test('sendTodoDigests sends shared tasks to every subscribed participant on all 
 
   assert.deepEqual(result, { userCount: 1, deliveredCount: 1, goneCount: 0 })
   assert.deepEqual(sender.getSent().map(({ endpoint, message }) => [endpoint, message.body]), [
-    ['https://fcm.googleapis.com/fcm/send/friend', 'Task shared'],
+    [FRIEND_ENDPOINT, 'Task shared'],
   ])
 
   await sendTodoDigests(db, MOSCOW_NINE_AM, sender.send)
@@ -391,7 +333,7 @@ test('sendTodoDigests forgets gone devices and keeps going past a broken time zo
   const db = useDatabase(database.event)
   await subscribeOwner(database)
   await savePushDevice(toAuthSession(OWNER_ID), createDevice(LAPTOP_ENDPOINT), db, MOSCOW_NINE_AM)
-  await savePushDevice(toAuthSession(FRIEND_ID), createDevice('https://fcm.googleapis.com/fcm/send/friend'), db, MOSCOW_NINE_AM)
+  await savePushDevice(toAuthSession(FRIEND_ID), createDevice(FRIEND_ENDPOINT), db, MOSCOW_NINE_AM)
   database.sqlite.prepare('UPDATE todo_digest_settings SET time_zone = ? WHERE user_id = ?').run('Mars/Olympus_Mons', FRIEND_ID)
   await addTodo(database, 'today', `${MOSCOW_TODAY}T00:00`)
   const sender = createFakeSender(target => target.endpoint === LAPTOP_ENDPOINT
@@ -401,7 +343,7 @@ test('sendTodoDigests forgets gone devices and keeps going past a broken time zo
   const result = await sendTodoDigests(db, MOSCOW_NINE_AM, sender.send)
 
   assert.deepEqual(result, { userCount: 1, deliveredCount: 1, goneCount: 1 })
-  assert.deepEqual(readEndpoints(database), ['https://fcm.googleapis.com/fcm/send/friend', PHONE_ENDPOINT])
+  assert.deepEqual(readEndpoints(database), [FRIEND_ENDPOINT, PHONE_ENDPOINT])
 })
 
 test('sendTodoDigests sends a silent reminder about an overdue task without buttons and with normal urgency', async () => {

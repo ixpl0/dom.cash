@@ -55,6 +55,8 @@ export const createDocument = async (actor: User, folderId: string, payload: Cre
     folderId,
     title: payload.title,
     fields: payload.fields ?? [],
+    expiresOn: null,
+    isExpiryPending: false,
     createdAt: now,
     updatedAt: now,
   }
@@ -75,10 +77,11 @@ export const updateDocument = async (actor: User, documentId: string, payload: U
   const access = await getDocumentAccess(documentId, actor.id, event)
   const title = payload.title ?? access.documentRow.title
   const fields = payload.fields ?? access.documentRow.fields
+  const expiryChanges = payload.expiresOn === undefined ? {} : { expiresOn: payload.expiresOn, isExpiryPending: false }
 
   await useDatabase(event)
     .update(docDocument)
-    .set({ title, fields, updatedAt: new Date() })
+    .set({ title, fields, ...expiryChanges, updatedAt: new Date() })
     .where(eq(docDocument.id, documentId))
 
   await notifyDocsParticipants(event, actor, {

@@ -5,14 +5,15 @@
 </template>
 
 <script setup lang="ts">
-import { closeTodoDigestNotifications } from '~/utils/push'
+import { TODO_DIGEST_TAG } from '~~/shared/schemas/push'
+import { closeNotifications } from '~/utils/push'
 
 const todoStore = useTodoStore()
 
 await callOnce('todo-page', () => todoStore.load(), { mode: 'navigation' })
 
 onMounted(() => {
-  closeTodoDigestNotifications().catch((error: unknown) => {
+  closeNotifications(TODO_DIGEST_TAG).catch((error: unknown) => {
     console.error('Failed to close the task digest notifications', error)
   })
 })

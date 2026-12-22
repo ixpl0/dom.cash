@@ -61,6 +61,7 @@ const createSettingsRow = (userId: string, overrides: Partial<TodoDigestSettings
   locale: DEFAULT_LOCALE,
   lastSentDate: null,
   lastUndatedDate: null,
+  lastDocsDate: null,
   ...overrides,
 })
 
@@ -105,6 +106,12 @@ export const removePushDevice = async (userId: string, endpoint: string, databas
     .delete(pushSubscription)
     .where(and(eq(pushSubscription.userId, userId), eq(pushSubscription.endpoint, endpoint)))
 }
+
+export const listPushSubscriptions = (userId: string, database: Database): Promise<PushSubscriptionRow[]> =>
+  database
+    .select()
+    .from(pushSubscription)
+    .where(eq(pushSubscription.userId, userId))
 
 export const deliverPushMessage = async (
   subscriptions: readonly PushSubscriptionRow[],

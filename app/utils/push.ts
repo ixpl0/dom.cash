@@ -1,4 +1,3 @@
-import { TODO_DIGEST_TAG } from '~~/shared/schemas/push'
 import type { PushDevicePayload } from '~~/shared/types/push'
 import { decodeBase64Url, encodeBase64Url } from '~~/shared/utils/shared/base64url'
 import type { SupportedLocale } from '~~/shared/utils/shared/locale'
@@ -97,11 +96,11 @@ export const unsubscribeBrowserPush = async (): Promise<void> => {
   forgetPushOwner()
 }
 
-export const closeTodoDigestNotifications = async (): Promise<void> => {
+export const closeNotifications = async (tag: string): Promise<void> => {
   if (!isPushSupported()) {
     return
   }
   const registration = await navigator.serviceWorker.getRegistration()
-  const notifications = await registration?.getNotifications({ tag: TODO_DIGEST_TAG }) ?? []
+  const notifications = await registration?.getNotifications({ tag }) ?? []
   notifications.forEach(notification => notification.close())
 }

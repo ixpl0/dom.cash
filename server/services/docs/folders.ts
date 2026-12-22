@@ -27,13 +27,12 @@ const buildShareInserts = (db: Database, folderId: string, sharedUsers: readonly
     getRowsPerInsertStatement(docFolderShare),
   ).map(shareRows => db.insert(docFolderShare).values(shareRows))
 
-const listDocumentTitles = async (db: Database, folderId: string): Promise<string[]> =>
-  (await db
-    .select({ title: docDocument.title })
+const listDocumentHeadings = (db: Database, folderId: string) =>
+  db
+    .select({ title: docDocument.title, expiresOn: docDocument.expiresOn })
     .from(docDocument)
     .where(eq(docDocument.folderId, folderId))
-    .orderBy(asc(docDocument.createdAt), asc(docDocument.id)))
-    .map(({ title }) => title)
+    .orderBy(asc(docDocument.createdAt), asc(docDocument.id))
 
 export const listFolders = async (viewerId: string, event: H3Event): Promise<DocFolderSummary[]> => {
   const db = useDatabase(event)
@@ -53,7 +52,7 @@ export const listFolders = async (viewerId: string, event: H3Event): Promise<Doc
       .where(inArray(docFolderShare.folderId, visibleFolderIds()))
       .orderBy(asc(docFolderShare.createdAt)),
     db
-      .select({ folderId: docDocument.folderId, title: docDocument.title })
+      .select({ folderId: docDocument.folderId, title: docDocument.title, expiresOn: docDocument.expiresOn })
       .from(docDocument)
       .where(inArray(docDocument.folderId, visibleFolderIds()))
       .orderBy(asc(docDocument.createdAt), asc(docDocument.id)),
@@ -66,7 +65,7 @@ export const listFolders = async (viewerId: string, event: H3Event): Promise<Doc
     folderRow,
     ownerUsername,
     (sharesByFolder.get(folderRow.id) ?? []).map(({ id, username }) => ({ id, username })),
-    (documentsByFolder.get(folderRow.id) ?? []).map(({ title }) => title),
+    documentsByFolder.get(folderRow.id) ?? [],
     viewerId,
   ))
 }
@@ -92,7 +91,7 @@ export const getFolderDetails = async (viewer: User, folderId: string, event: H3
   const imagesByDocument = groupBy(imageRows.map(({ imageRow }) => imageRow), (imageRow: DocImageRow) => imageRow.documentId)
 
   return {
-    folder: toFolderSummary(access.folderRow, access.ownerUsername, access.sharedWith, documentRows.map(({ title }) => title), viewer.id),
+    folder: toFolderSummary(access.folderRow, access.ownerUsername, access.sharedWith, documentRows, viewer.id),
     documents: documentRows.map(documentRow => toDocDocument(documentRow, imagesByDocument.get(documentRow.id) ?? [])),
     isRecognitionAvailable: isRecognitionAvailable(),
   }
@@ -182,7 +181,7 @@ export const updateFolder = async (actor: User, folderId: string, payload: Updat
         }),
   ])
 
-  return toFolderSummary(updatedRow, access.ownerUsername, sharedWith, await listDocumentTitles(db, folderId), actor.id)
+  return toFolderSummary(updatedRow, access.ownerUsername, sharedWith, await listDocumentHeadings(db, folderId), actor.id)
 }
 
 export const deleteFolder = async (actor: User, folderId: string, event: H3Event): Promise<void> => {

@@ -7,8 +7,9 @@ import {
   DOC_PREVIEW_MAX_VISUAL_TOKENS,
   DOC_TITLE_MAX_LENGTH,
   DOC_VISUAL_TOKEN_SIZE,
+  docExpiryDateSchema,
 } from '~~/shared/schemas/docs'
-import type { DocField, DocImageVariant } from '~~/shared/types/docs'
+import type { DocDocument, DocField, DocFolderSummary, DocImageVariant } from '~~/shared/types/docs'
 
 export interface ImageSize {
   width: number
@@ -42,6 +43,11 @@ export const normalizeRecognizedField = ({ name, value }: Pick<RecognizedDocFiel
   name: truncate(name.replace(FIELD_NAME_TRAILING_COLON, ''), DOC_FIELD_NAME_MAX_LENGTH),
   value: truncate(value, DOC_FIELD_VALUE_MAX_LENGTH),
 })
+
+export const normalizeRecognizedExpiryDate = (expiresOn: string | null): string | null => {
+  const parsedDate = docExpiryDateSchema.safeParse(expiresOn?.trim())
+  return parsedDate.success ? parsedDate.data : null
+}
 
 const findExistingField = (existingFields: readonly DocField[], existingNumber: number | null): DocField | undefined =>
   existingNumber !== null && Number.isInteger(existingNumber) && existingNumber > 0
@@ -99,6 +105,18 @@ export const appendRecognizedFields = (
   ...currentFields.map((_, index) => ({ existingNumber: index + 1, name: '', value: '' })),
   ...recognizedFields.filter(recognized => recognized.existingNumber === null),
 ])
+
+export const isDocExpired = (expiresOn: string | null, today: string | null): boolean =>
+  expiresOn !== null && today !== null && expiresOn < today
+
+export const summarizeDocuments = (
+  documents: ReadonlyArray<Pick<DocDocument, 'title' | 'expiresOn'>>,
+): Pick<DocFolderSummary, 'documentTitles' | 'documentExpiryDates'> => ({
+  documentTitles: documents.map(({ title }) => title),
+  documentExpiryDates: documents.flatMap(({ expiresOn }) => expiresOn ?? []),
+})
+
+export const getDocReminderTag = (documentId: string): string => documentId.replaceAll('-', '')
 
 export const formatDocFieldsForCopy = (title: string, fields: readonly DocField[]): string =>
   [title.trim(), ...fields.map(({ name, value }) => `${name}: ${value}`)]

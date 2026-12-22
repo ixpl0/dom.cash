@@ -55,6 +55,17 @@
           >
             {{ getDocumentTitle(document.title) }}
           </h1>
+          <DocsExpiryInput
+            v-if="isEditing"
+            v-model="draft.expiresOn"
+            class="mt-3"
+            :has-error="hasTriedToSave && hasInvalidExpiryDate"
+          />
+          <DocsExpiryNote
+            v-else
+            class="mt-1"
+            :expires-on="document.expiresOn"
+          />
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
@@ -204,7 +215,7 @@
 </template>
 
 <script setup lang="ts">
-import { DOC_MAX_IMAGES, DOC_TITLE_MAX_LENGTH, docDocumentFormSchema } from '~~/shared/schemas/docs'
+import { DOC_MAX_IMAGES, DOC_TITLE_MAX_LENGTH, docDocumentFormSchema, docExpiryDateSchema } from '~~/shared/schemas/docs'
 import type { DocDocument, DocField } from '~~/shared/types/docs'
 import type { EditableDocField } from '~/types/docs'
 
@@ -216,7 +227,10 @@ interface Props {
 interface DocumentDraft {
   title: string
   fields: EditableDocField[]
+  expiresOn: string | null
 }
+
+const EMPTY_DRAFT: DocumentDraft = { title: '', fields: [], expiresOn: null }
 
 const props = defineProps<Props>()
 
@@ -231,17 +245,18 @@ const isEditing = ref(false)
 const isSaving = ref(false)
 const isLeaving = ref(false)
 const hasTriedToSave = ref(false)
-const draft = ref<DocumentDraft>({ title: '', fields: [] })
-const initialDraft = ref<DocumentDraft>({ title: '', fields: [] })
+const draft = ref<DocumentDraft>(EMPTY_DRAFT)
+const initialDraft = ref<DocumentDraft>(EMPTY_DRAFT)
 
 const details = computed(() => docsStore.details?.folder.id === props.folderId ? docsStore.details : null)
 const document = computed(() => details.value?.documents.find(({ id }) => id === props.documentId) ?? null)
 const isLoading = computed(() => !details.value && docsStore.detailsError?.folderId !== props.folderId)
 const isBusy = computed(() => docsStore.isBusy(props.documentId))
 
-const toDraft = ({ title, fields }: DocDocument): DocumentDraft => ({
+const toDraft = ({ title, fields, expiresOn }: DocDocument): DocumentDraft => ({
   title,
   fields: fields.map(field => ({ key: crypto.randomUUID(), ...field })),
+  expiresOn,
 })
 
 const toFields = (fields: readonly EditableDocField[]): DocField[] =>
@@ -249,11 +264,14 @@ const toFields = (fields: readonly EditableDocField[]): DocField[] =>
     .filter(field => field.name.trim() !== '' || field.value.trim() !== '')
     .map(({ name, value }) => ({ name, value }))
 
-const serializeDraft = ({ title, fields }: DocumentDraft): string => JSON.stringify({ title, fields: toFields(fields) })
+const serializeDraft = ({ title, fields, expiresOn }: DocumentDraft): string =>
+  JSON.stringify({ title, fields: toFields(fields), expiresOn })
 
 const hasUnsavedChanges = computed(() => serializeDraft(draft.value) !== serializeDraft(initialDraft.value))
 
 const hasFieldWithoutName = computed(() => toFields(draft.value.fields).some(field => field.name.trim() === ''))
+
+const hasInvalidExpiryDate = computed(() => !docExpiryDateSchema.nullable().safeParse(draft.value.expiresOn).success)
 
 const startEditing = (): void => {
   if (!document.value) {
@@ -286,17 +304,19 @@ const stopEditing = async (): Promise<void> => {
 
 const saveChanges = async (): Promise<void> => {
   hasTriedToSave.value = true
-  const parsedDraft = docDocumentFormSchema.safeParse({ title: draft.value.title, fields: toFields(draft.value.fields) })
+  const parsedDraft = docDocumentFormSchema.safeParse({ ...draft.value, fields: toFields(draft.value.fields) })
 
   if (!parsedDraft.success || isSaving.value) {
     return
   }
 
+  const { expiresOn, ...changes } = parsedDraft.data
+  const payload = expiresOn === initialDraft.value.expiresOn ? changes : { ...changes, expiresOn }
   isSaving.value = true
 
   try {
     const updated = await runAction(
-      () => docsStore.updateDocument(props.documentId, parsedDraft.data),
+      () => docsStore.updateDocument(props.documentId, payload),
       t('docs.errors.saveFailed'),
     )
 

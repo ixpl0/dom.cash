@@ -15,13 +15,27 @@ export const toLocalIsoDate = (date: Date): string => {
 
 export const getPlainDate = (value: string): string => value.slice(0, PLAIN_DATE_LENGTH)
 
+const parsePlainDate = (value: string): Date => new Date(`${getPlainDate(value)}T00:00:00Z`)
+
+const toPlainDate = (time: number): string => new Date(time).toISOString().slice(0, PLAIN_DATE_LENGTH)
+
+export const addDaysToPlainDate = (value: string, days: number): string =>
+  toPlainDate(parsePlainDate(value).getTime() + days * MS_PER_DAY)
+
+export const addMonthsToPlainDate = (value: string, months: number): string => {
+  const date = parsePlainDate(value)
+  const year = date.getUTCFullYear()
+  const month = date.getUTCMonth() + months
+  const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  return toPlainDate(Date.UTC(year, month, Math.min(date.getUTCDate(), daysInMonth)))
+}
+
 export const getDaysBetweenPlainDates = (fromDate: string, toDate: string): number =>
   Math.round((Date.parse(getPlainDate(toDate)) - Date.parse(getPlainDate(fromDate))) / MS_PER_DAY)
 
 export const getWeekStartPlainDate = (value: string): string => {
-  const date = new Date(`${getPlainDate(value)}T00:00:00Z`)
-  const daysSinceMonday = (date.getUTCDay() + DAYS_PER_WEEK - 1) % DAYS_PER_WEEK
-  return new Date(date.getTime() - daysSinceMonday * MS_PER_DAY).toISOString().slice(0, PLAIN_DATE_LENGTH)
+  const daysSinceMonday = (parsePlainDate(value).getUTCDay() + DAYS_PER_WEEK - 1) % DAYS_PER_WEEK
+  return addDaysToPlainDate(value, -daysSinceMonday)
 }
 
 export const getPlainDateYear = (value: string): number =>

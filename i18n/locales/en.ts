@@ -633,6 +633,7 @@ export default {
     addFolder: 'New folder',
     emptyState: 'No folders yet. Create one for a person, a car or a home and keep their documents in it.',
     documentCount: '{count} document | {count} documents',
+    expiredCount: '{count} document has expired | {count} documents have expired',
     author: 'This person shared the folder with you',
     sharedWith: 'Has access to this folder',
     folderModal: {
@@ -683,6 +684,11 @@ export default {
       moveFieldDown: 'Move the field down',
       removeField: 'Remove the field',
       fieldNameRequired: 'Every field with a value needs a name',
+      validUntil: 'Valid until {date}',
+      expired: 'Expired on {date}',
+      expiresOnLabel: 'Valid until',
+      expiresOnHint: 'If notifications are on, reminders come 2 months, a month and a week ahead and on the last day.',
+      expiresOnInvalid: 'Check the date: the year must be between {minYear} and {maxYear}',
       movePhotoBack: 'Move the photo back',
       movePhotoForward: 'Move the photo forward',
       removePhoto: 'Delete the photo',
@@ -906,7 +912,7 @@ export default {
     notifications: {
       open: 'Reminders',
       title: 'Task reminders',
-      description: 'Once a day a silent digest of the tasks for today and the overdue ones waits in the notification shade. No tasks, no notification.',
+      description: 'Once a day a silent digest of the tasks for today and the overdue ones waits in the notification shade. No tasks, no notification. Reminders about documents that expire soon come at the same time.',
       device: 'Notifications on this device',
       unsupported: 'This browser cannot receive notifications. On Android, open the site in Chrome.',
       notConfigured: 'Notifications are not set up on the server yet.',

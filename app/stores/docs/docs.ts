@@ -14,6 +14,7 @@ import type {
   UploadDocImageQuery,
 } from '~~/shared/types/docs'
 import { DOC_FILE_NAME_MAX_LENGTH, DOC_IMAGE_MAX_SIZE, DOC_MAX_RECOGNITION_IMAGES } from '~~/shared/schemas/docs'
+import { summarizeDocuments } from '~~/shared/utils/docs'
 import { ERROR_KEYS } from '~~/shared/utils/shared/error-keys'
 import { createDocImageVariants, IMAGE_UNREADABLE_ERROR } from '~/utils/doc-images'
 import { readServerErrorKey } from '~/utils/server-error'
@@ -218,20 +219,17 @@ export const useDocsStore = defineStore('docs', () => {
     ])
   }
 
-  const setFolderTitles = (folderId: string, documentTitles: string[]): void => {
-    if (folders.value) {
-      folders.value = folders.value.map(folder => folder.id === folderId ? { ...folder, documentTitles } : folder)
-    }
-  }
-
   const setDocuments = (documents: DocDocument[]): void => {
     if (!details.value) {
       return
     }
     recordLocalChange()
-    const documentTitles = documents.map(({ title }) => title)
-    details.value = { ...details.value, documents, folder: { ...details.value.folder, documentTitles } }
-    setFolderTitles(details.value.folder.id, documentTitles)
+    const folderId = details.value.folder.id
+    const documentsSummary = summarizeDocuments(documents)
+    details.value = { ...details.value, documents, folder: { ...details.value.folder, ...documentsSummary } }
+    if (folders.value) {
+      folders.value = folders.value.map(folder => folder.id === folderId ? { ...folder, ...documentsSummary } : folder)
+    }
   }
 
   const putDocument = (document: DocDocument): void => {

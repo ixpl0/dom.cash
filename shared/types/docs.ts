@@ -40,6 +40,7 @@ export interface DocDocument {
   folderId: string
   title: string
   fields: DocField[]
+  expiresOn: string | null
   images: DocImage[]
   createdAt: string
   updatedAt: string
@@ -52,6 +53,7 @@ export interface DocFolderSummary {
   ownerUsername: string
   sharedWith: DocParticipant[]
   documentTitles: string[]
+  documentExpiryDates: string[]
   createdAt: string
   updatedAt: string
 }

@@ -1,21 +1,22 @@
 import { eq } from 'drizzle-orm'
 import { createError, getCookie, type H3Event } from 'h3'
 import { useDatabase } from '~~/server/db'
-import { docDocument } from '~~/server/db/schema'
+import { docDocument, type DocDocumentRow } from '~~/server/db/schema'
 import { getDocumentAccess, getParticipantIds } from '~~/server/services/docs/access'
 import { listDocumentImages, loadDocument } from '~~/server/services/docs/documents'
 import { createRecognitionImageReaders } from '~~/server/services/docs/images'
 import { notifyDocsParticipants } from '~~/server/services/docs/notifications'
-import { recognizeDocumentImages, type RecognitionLanguage } from '~~/server/services/docs/recognizer'
+import { recognizeDocumentImages, type RecognitionLanguage, type RecognitionResult } from '~~/server/services/docs/recognizer'
 import { DOC_MAX_RECOGNITION_IMAGES } from '~~/shared/schemas/docs'
 import type { User } from '~~/shared/types'
 import type { DocField, DocRecognitionResult, RecognizeDocDocumentPayload } from '~~/shared/types/docs'
-import { appendRecognizedFields, mergeRecognizedFields, normalizeRecognizedTitle, type RecognizedDocField } from '~~/shared/utils/docs'
+import { appendRecognizedFields, mergeRecognizedFields, normalizeRecognizedExpiryDate, normalizeRecognizedTitle } from '~~/shared/utils/docs'
 import { ERROR_KEYS } from '~~/shared/utils/shared/error-keys'
 import { LOCALE_COOKIE_NAME } from '~~/shared/utils/shared/locale'
 
-interface RecognizedFields {
+interface RecognizedChanges {
   fields: DocField[]
+  expiresOn: string | null
   addedFieldCount: number
 }
 
@@ -45,24 +46,38 @@ const isSameFieldList = (firstFields: readonly DocField[], secondFields: readonl
   firstFields.length === secondFields.length
   && firstFields.every((field, index) => field.name === secondFields[index]?.name && field.value === secondFields[index]?.value)
 
-const buildFields = (
+const getLaterDate = (firstDate: string | null, secondDate: string | null): string | null => {
+  if (firstDate === null || secondDate === null) {
+    return firstDate ?? secondDate
+  }
+
+  return firstDate > secondDate ? firstDate : secondDate
+}
+
+const buildChanges = (
   mode: RecognizeDocDocumentPayload['mode'],
   sentFields: readonly DocField[],
-  currentFields: readonly DocField[],
-  recognizedFields: readonly RecognizedDocField[],
-): RecognizedFields => {
+  { fields: currentFields, expiresOn }: Pick<DocDocumentRow, 'fields' | 'expiresOn'>,
+  recognition: RecognitionResult,
+): RecognizedChanges => {
+  const recognizedExpiryDate = normalizeRecognizedExpiryDate(recognition.expiresOn)
+
   if (mode === 'replace') {
-    const replacedFields = mergeRecognizedFields([], recognizedFields)
+    const replacedFields = mergeRecognizedFields([], recognition.fields)
     return replacedFields.length > 0
-      ? { fields: replacedFields, addedFieldCount: replacedFields.length }
-      : { fields: [...currentFields], addedFieldCount: 0 }
+      ? { fields: replacedFields, expiresOn: recognizedExpiryDate, addedFieldCount: replacedFields.length }
+      : { fields: [...currentFields], expiresOn, addedFieldCount: 0 }
   }
 
   const fields = isSameFieldList(sentFields, currentFields)
-    ? mergeRecognizedFields(currentFields, recognizedFields)
-    : appendRecognizedFields(currentFields, recognizedFields)
+    ? mergeRecognizedFields(currentFields, recognition.fields)
+    : appendRecognizedFields(currentFields, recognition.fields)
 
-  return { fields, addedFieldCount: fields.length - currentFields.length }
+  return {
+    fields,
+    expiresOn: getLaterDate(expiresOn, recognizedExpiryDate),
+    addedFieldCount: fields.length - currentFields.length,
+  }
 }
 
 export const recognizeDocument = async (
@@ -97,13 +112,13 @@ export const recognizeDocument = async (
     })
   }
 
-  const { fields, addedFieldCount } = buildFields(payload.mode, access.documentRow.fields, currentRow.fields, recognition.fields)
+  const { fields, expiresOn, addedFieldCount } = buildChanges(payload.mode, access.documentRow.fields, currentRow, recognition)
   const recognizedTitle = normalizeRecognizedTitle(recognition.title)
   const title = currentRow.title.trim() === '' && recognizedTitle !== '' ? recognizedTitle : currentRow.title
 
   await db
     .update(docDocument)
-    .set({ title, fields, updatedAt: new Date() })
+    .set({ title, fields, expiresOn, isExpiryPending: currentRow.isExpiryPending && expiresOn === null, updatedAt: new Date() })
     .where(eq(docDocument.id, documentId))
 
   await notifyDocsParticipants(event, actor, {

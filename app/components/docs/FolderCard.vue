@@ -31,6 +31,18 @@
         >
           {{ documentTitles }}
         </p>
+        <p
+          v-if="expiredCount > 0"
+          class="mt-1 flex items-center gap-1 text-sm font-medium text-error"
+          data-testid="docs-folder-card-expired"
+        >
+          <Icon
+            name="heroicons:exclamation-triangle"
+            size="16"
+            class="flex-shrink-0"
+          />
+          {{ t('docs.expiredCount', { count: expiredCount }, expiredCount) }}
+        </p>
         <UiShareBadges
           class="relative z-10 mt-2 w-fit"
           :is-owner="folder.isOwner"
@@ -73,6 +85,7 @@
 
 <script setup lang="ts">
 import type { DocFolderSummary } from '~~/shared/types/docs'
+import { isDocExpired } from '~~/shared/utils/docs'
 
 interface Props {
   folder: DocFolderSummary
@@ -82,9 +95,13 @@ const props = defineProps<Props>()
 
 const docsModalsStore = useDocsModalsStore()
 const { confirmFolderDeletion, deleteFolder } = useDocsActions()
+const today = useToday()
 const { t } = useI18n()
 
 const documentCount = computed(() => props.folder.documentTitles.length)
+
+const expiredCount = computed(() =>
+  props.folder.documentExpiryDates.filter(expiresOn => isDocExpired(expiresOn, today.value)).length)
 
 const documentTitles = computed(() =>
   props.folder.documentTitles.map(title => title || t('docs.document.untitled')).join(' · '))

@@ -14,7 +14,7 @@ const listVisibleDocuments = ({ event, user }: McpContext) => {
   const db = useDatabase(event)
 
   return db
-    .select({ folderName: docFolder.name, title: docDocument.title, fields: docDocument.fields })
+    .select({ folderName: docFolder.name, title: docDocument.title, fields: docDocument.fields, expiresOn: docDocument.expiresOn })
     .from(docDocument)
     .innerJoin(docFolder, eq(docDocument.folderId, docFolder.id))
     .where(isFolderVisibleTo(db, user.id))
@@ -49,7 +49,8 @@ export const searchDocumentsTool = defineMcpTool({
   name: 'search_documents',
   title: 'Search documents',
   description: 'Documents (passports, insurance, car papers and so on) whose folder name, title, field names or values contain '
-    + 'every word of the query, with all their fields. Words match inside other words, so short stems find every form.',
+    + 'every word of the query, with all their fields and, when it is known, the last day a document is valid. '
+    + 'Words match inside other words, so short stems find every form.',
   scope: 'docs',
   input: z.object({
     query: z.string().trim().min(1).max(200),
@@ -61,9 +62,10 @@ export const searchDocumentsTool = defineMcpTool({
 
     return toolResult({
       count: documents.length,
-      documents: documents.slice(0, MAX_DOCUMENTS).map(({ folderName, title, fields }) => ({
+      documents: documents.slice(0, MAX_DOCUMENTS).map(({ folderName, title, fields, expiresOn }) => ({
         folder: folderName,
         title,
+        ...(expiresOn === null ? {} : { validUntil: expiresOn }),
         fields: fields.map(({ name, value }) => `${name}: ${value}`),
       })),
       ...(documents.length > MAX_DOCUMENTS ? { truncated: true } : {}),

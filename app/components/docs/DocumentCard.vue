@@ -1,6 +1,7 @@
 <template>
   <article
-    class="relative rounded-box border-2 border-transparent bg-base-200/50 p-4 transition-colors duration-200 hover:border-base-300 hover:bg-base-200"
+    class="relative rounded-box border-2 bg-base-200/50 p-4 transition-colors duration-200 hover:bg-base-200"
+    :class="isDocExpired(document.expiresOn, today) ? 'border-error' : 'border-transparent hover:border-base-300'"
     data-testid="docs-document-card"
   >
     <div class="flex items-start justify-between gap-2">
@@ -31,6 +32,11 @@
       v-if="mainField"
       class="relative z-10 mt-1"
       :fields="[mainField]"
+    />
+
+    <DocsExpiryNote
+      class="mt-2"
+      :expires-on="document.expiresOn"
     />
 
     <div
@@ -66,7 +72,7 @@
 
 <script setup lang="ts">
 import type { DocDocument, DocImage } from '~~/shared/types/docs'
-import { getDocImagePath } from '~~/shared/utils/docs'
+import { getDocImagePath, isDocExpired } from '~~/shared/utils/docs'
 
 interface Props {
   document: DocDocument
@@ -76,6 +82,7 @@ const props = defineProps<Props>()
 
 const docsModalsStore = useDocsModalsStore()
 const { copyAllFields, getDocumentTitle } = useDocsActions()
+const today = useToday()
 const { t } = useI18n()
 
 const mainField = computed(() => props.document.fields.find(({ value }) => value !== ''))

@@ -84,15 +84,32 @@ export const readRecordedPushes = async (request: APIRequestContext, endpoint: s
   return pushes.map(({ message }) => message)
 }
 
-export const sendTodoDigestNow = async (request: APIRequestContext, today: string): Promise<number> => {
-  const response = await request.post(`${BASE_URL}/api/test/todo-digest`, { data: { today } })
+const sendPushNow = async (request: APIRequestContext, route: string, today: string): Promise<number> => {
+  const response = await request.post(`${BASE_URL}/api/test/${route}`, { data: { today } })
 
   if (!response.ok()) {
-    throw new Error(`Sending the digest failed with status ${response.status()}: ${await response.text()}`)
+    throw new Error(`Sending ${route} failed with status ${response.status()}: ${await response.text()}`)
   }
 
   const { deliveredCount }: { deliveredCount: number } = await response.json()
   return deliveredCount
+}
+
+export const sendTodoDigestNow = (request: APIRequestContext, today: string): Promise<number> =>
+  sendPushNow(request, 'todo-digest', today)
+
+export const sendDocRemindersNow = (request: APIRequestContext, today: string): Promise<number> =>
+  sendPushNow(request, 'doc-reminders', today)
+
+export const recordClosedNotifications = async (context: BrowserContext): Promise<void> => {
+  await context.addInitScript(() => {
+    ServiceWorkerRegistration.prototype.getNotifications = async function (options?: GetNotificationOptions) {
+      const close = (): void => {
+        document.documentElement.dataset.e2eClosedNotification = options?.tag
+      }
+      return [{ close }] as unknown as Notification[]
+    }
+  })
 }
 
 export const openTodoNotifications = async (page: Page): Promise<void> => {

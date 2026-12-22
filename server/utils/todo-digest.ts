@@ -1,4 +1,4 @@
-import { formatCountedPushText, getPushText } from '~~/server/utils/push-texts'
+import { formatCountedPushText, getPushText, shortenPushLine } from '~~/server/utils/push-texts'
 import { TODO_DIGEST_TAG } from '~~/shared/schemas/push'
 import type { PushMessage, TodoDigestOverdueMode, TodoDigestUndatedMode } from '~~/shared/types/push'
 import { getDaysBetweenPlainDates, getWeekStartPlainDate, PLAIN_MONTH_LENGTH } from '~~/shared/utils/shared/dates'
@@ -38,13 +38,13 @@ const CATCH_UP_MINUTES = 120
 const FADING_REMINDER_DAYS: readonly number[] = [1, 3, 7]
 const DAYS_PER_WEEK = 7
 const MAX_LISTED_TODOS = 4
-const MAX_CONTENT_LENGTH = 60
-const ELLIPSIS = '…'
+
+export const isDigestTime = (digestTime: number, minutes: number): boolean =>
+  minutes >= digestTime && minutes < digestTime + CATCH_UP_MINUTES
 
 export const isTodoDigestDue = ({ digestTime, weekdays, lastSentDate }: TodoDigestSchedule, { date, minutes, weekday }: ZonedTime): boolean =>
   weekdays.includes(weekday)
-  && minutes >= digestTime
-  && minutes < digestTime + CATCH_UP_MINUTES
+  && isDigestTime(digestTime, minutes)
   && lastSentDate !== date
 
 export const shouldRemindOverdue = (daysOverdue: number, mode: TodoDigestOverdueMode): boolean => {
@@ -73,16 +73,6 @@ export const isUndatedReminderDue = (mode: TodoDigestUndatedMode, lastUndatedDat
       return lastUndatedDate === null || lastUndatedDate.slice(0, PLAIN_MONTH_LENGTH) < today.slice(0, PLAIN_MONTH_LENGTH)
     }
   }
-}
-
-export const shortenTodoContent = (content: string): string => {
-  const characters = Array.from(content.trim().split('\n')[0]?.trim() ?? '')
-
-  if (characters.length <= MAX_CONTENT_LENGTH) {
-    return characters.join('')
-  }
-
-  return `${characters.slice(0, MAX_CONTENT_LENGTH - ELLIPSIS.length).join('').trimEnd()}${ELLIPSIS}`
 }
 
 const isDatedTodo = (todo: DigestTodo): todo is DatedTodo => todo.plannedDate !== null
@@ -126,9 +116,9 @@ export const buildTodoDigestMessage = (
   const hiddenOverdueCount = overdueMode === 'off' ? 0 : overdue.length - listedOverdue.length
   const hiddenUndatedCount = undated.length - listedUndated.length
   const lines = [
-    ...listedToday.map(todo => shortenTodoContent(todo.content)),
-    ...listedOverdue.map(todo => `${shortenTodoContent(todo.content)} · ${formatCountedPushText(locale, 'daysAgo', todo.daysOverdue)}`),
-    ...listedUndated.map(todo => `${shortenTodoContent(todo.content)} · ${getPushText(locale, 'noDate')}`),
+    ...listedToday.map(todo => shortenPushLine(todo.content)),
+    ...listedOverdue.map(todo => `${shortenPushLine(todo.content)} · ${formatCountedPushText(locale, 'daysAgo', todo.daysOverdue)}`),
+    ...listedUndated.map(todo => `${shortenPushLine(todo.content)} · ${getPushText(locale, 'noDate')}`),
     ...(hiddenTodayCount > 0 ? [formatCountedPushText(locale, 'moreToday', hiddenTodayCount)] : []),
     ...(hiddenOverdueCount > 0 ? [formatCountedPushText(locale, 'moreOverdue', hiddenOverdueCount)] : []),
     ...(hiddenUndatedCount > 0 ? [formatCountedPushText(locale, 'moreUndated', hiddenUndatedCount)] : []),

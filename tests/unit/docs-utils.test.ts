@@ -3,8 +3,11 @@ import { test } from 'node:test'
 import { formatFileSize } from '../../app/utils/file-size'
 import { detectImageContentType } from '../../server/utils/image-type'
 import {
+  DOC_EXPIRY_MAX_DATE,
+  DOC_EXPIRY_MIN_DATE,
   DOC_FIELD_NAME_MAX_LENGTH,
   DOC_MAX_FIELDS,
+  docExpiryDateSchema,
   docFieldSchema,
   recognizeDocDocumentSchema,
   uploadDocImageQuerySchema,
@@ -15,9 +18,13 @@ import {
   formatDocFieldsForCopy,
   getDocImagePath,
   getDocPreviewSize,
+  getDocReminderTag,
+  isDocExpired,
   mergeRecognizedFields,
+  normalizeRecognizedExpiryDate,
   normalizeRecognizedTitle,
   sanitizeFileName,
+  summarizeDocuments,
   type RecognizedDocField,
 } from '../../shared/utils/docs'
 
@@ -27,6 +34,39 @@ const phone: DocField = { name: 'Phone', value: '+7 900 000-00-00' }
 
 const existing = (existingNumber: number): RecognizedDocField => ({ existingNumber, name: '', value: '' })
 const recognized = (name: string, value: string): RecognizedDocField => ({ existingNumber: null, name, value })
+
+test('docExpiryDateSchema takes real days within the allowed years', () => {
+  const isValid = (value: string): boolean => docExpiryDateSchema.safeParse(value).success
+
+  assert.deepEqual(['2027-01-22', '2028-02-29', DOC_EXPIRY_MIN_DATE, DOC_EXPIRY_MAX_DATE].map(isValid), [true, true, true, true])
+  assert.deepEqual(['2027-02-29', '1949-12-31', '2151-01-01', '0027-01-22', '22.01.2027', '2027-01', ''].map(isValid), Array.from({ length: 7 }, () => false))
+})
+
+test('normalizeRecognizedExpiryDate keeps a real date and drops everything else', () => {
+  assert.equal(normalizeRecognizedExpiryDate(' 2027-01-22 '), '2027-01-22')
+  assert.equal(normalizeRecognizedExpiryDate('2027-02-30'), null)
+  assert.equal(normalizeRecognizedExpiryDate('9999-12-31'), null)
+  assert.equal(normalizeRecognizedExpiryDate('indefinite'), null)
+  assert.equal(normalizeRecognizedExpiryDate(null), null)
+})
+
+test('isDocExpired starts the day after the last valid one and waits for the local date', () => {
+  assert.equal(isDocExpired('2027-01-22', '2027-01-22'), false)
+  assert.equal(isDocExpired('2027-01-22', '2027-01-23'), true)
+  assert.equal(isDocExpired('2027-01-22', null), false)
+  assert.equal(isDocExpired(null, '2027-01-23'), false)
+})
+
+test('summarizeDocuments lists every title and only the dates there are', () => {
+  assert.deepEqual(summarizeDocuments([
+    { title: 'Passport', expiresOn: '2027-01-22' },
+    { title: '', expiresOn: null },
+  ]), { documentTitles: ['Passport', ''], documentExpiryDates: ['2027-01-22'] })
+})
+
+test('getDocReminderTag fits into the 32 characters of a push topic', () => {
+  assert.equal(getDocReminderTag('3f0c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f'), '3f0c2d4e5a6b4c7d8e9f0a1b2c3d4e5f')
+})
 
 test('mergeRecognizedFields places kept and new fields in the recognized order', () => {
   const fields = mergeRecognizedFields([surname, givenName], [

@@ -86,6 +86,15 @@ export const createDocumentThroughApi = async (
   return response.json()
 }
 
+export const setExpiryDateThroughApi = async (
+  request: APIRequestContext,
+  documentId: string,
+  expiresOn: string,
+): Promise<void> => {
+  const response = await request.put(`${BASE_URL}/api/docs/documents/${documentId}`, { data: { expiresOn } })
+  expect(response.ok()).toBe(true)
+}
+
 export const uploadImageThroughApi = async (
   request: APIRequestContext,
   documentId: string,

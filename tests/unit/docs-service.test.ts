@@ -11,6 +11,7 @@ import { DOC_MAX_DOCUMENTS, DOC_MAX_IMAGES } from '../../shared/schemas/docs'
 import type { User } from '../../shared/types'
 import type { UploadDocImageQuery } from '../../shared/types/docs'
 import { ERROR_KEYS } from '../../shared/utils/shared/error-keys'
+import { recognizedReply, useFakeApi } from './helpers/anthropic'
 import { listenToNotifications } from './helpers/notifications'
 import { createTestDatabase, type TestDatabase } from './helpers/test-database'
 
@@ -75,6 +76,13 @@ const readPositions = (database: TestDatabase, documentId: string): Array<{ id: 
     .all(documentId)
     .map(row => ({ id: String(row.id), position: Number(row.position) }))
 
+const waitForExpiryDate = (database: TestDatabase, documentId: string): void => {
+  database.sqlite.prepare('UPDATE doc_document SET is_expiry_pending = 1 WHERE id = ?').run(documentId)
+}
+
+const isExpiryPending = (database: TestDatabase, documentId: string): boolean =>
+  database.sqlite.prepare('SELECT is_expiry_pending AS isPending FROM doc_document WHERE id = ?').get(documentId)?.isPending === 1
+
 const useTestMode = (context: TestContext): void => {
   const previousValue = process.env.E2E_TEST_MODE
   process.env.E2E_TEST_MODE = 'true'
@@ -124,6 +132,20 @@ test('listFolders shows the titles of the documents in the order they were added
   const [listedFolder] = await listFolders(owner.id, database.event)
 
   assert.deepEqual(listedFolder?.documentTitles, ['Passport', 'Insurance'])
+})
+
+test('listFolders and getFolderDetails give the expiry dates of the documents that have one', async () => {
+  const database = await createDatabaseWithFriend()
+  const { folder, document } = await createSharedDocument(database)
+  await createDocument(owner, folder.id, { title: 'Insurance' }, database.event)
+  await updateDocument(owner, document.id, { expiresOn: '2027-01-22' }, database.event)
+
+  const [listedFolder] = await listFolders(friend.id, database.event)
+  const details = await getFolderDetails(friend, folder.id, database.event)
+
+  assert.deepEqual(listedFolder?.documentExpiryDates, ['2027-01-22'])
+  assert.deepEqual(details.folder.documentExpiryDates, ['2027-01-22'])
+  assert.deepEqual(new Map(details.documents.map(({ title, expiresOn }) => [title, expiresOn])), new Map([['Passport', '2027-01-22'], ['Insurance', null]]))
 })
 
 test('getFolderDetails refuses users without access and reports missing folders', async () => {
@@ -224,6 +246,28 @@ test('updateDocument lets a participant replace the title and the fields', async
   assert.equal(updated.title, 'Passport of Andrew')
   assert.deepEqual(updated.fields, fields)
   await assert.rejects(updateDocument(stranger, document.id, { fields: [] }, database.event), { statusCode: 403 })
+})
+
+test('updateDocument changes the expiry date only when it is sent', async () => {
+  const database = await createDatabaseWithFriend()
+  const { document } = await createSharedDocument(database)
+  assert.equal(document.expiresOn, null)
+
+  assert.equal((await updateDocument(friend, document.id, { expiresOn: '2027-01-22' }, database.event)).expiresOn, '2027-01-22')
+  assert.equal((await updateDocument(owner, document.id, { title: 'Visa' }, database.event)).expiresOn, '2027-01-22')
+  assert.equal((await updateDocument(owner, document.id, { expiresOn: null }, database.event)).expiresOn, null)
+})
+
+test('updateDocument stops the search for an expiry date once the user decides on it', async () => {
+  const database = await createDatabaseWithFriend()
+  const { document } = await createSharedDocument(database)
+  waitForExpiryDate(database, document.id)
+
+  await updateDocument(owner, document.id, { title: 'Visa' }, database.event)
+  assert.equal(isExpiryPending(database, document.id), true)
+
+  await updateDocument(owner, document.id, { expiresOn: null }, database.event)
+  assert.equal(isExpiryPending(database, document.id), false)
 })
 
 test('addImage stores the three variants and numbers images in upload order', async () => {
@@ -418,6 +462,45 @@ test('recognizeDocument keeps a title the user gave and replaces fields on reque
   assert.equal(result.document.title, 'Passport')
   assert.equal(result.addedFieldCount, 2)
   assert.deepEqual(result.document.fields.map(({ name }) => name), ['Test mode', 'Photos read'])
+})
+
+test('recognizeDocument takes the expiry date from the photos and never moves it back when it adds fields', async (context) => {
+  useTestMode(context)
+  const database = await createDatabaseWithFriend()
+  const { document } = await createSharedDocument(database)
+  const upload = createUpload()
+  await addImage(owner, document.id, upload.query, upload.body, database.event)
+  waitForExpiryDate(database, document.id)
+  const recognize = async (mode: 'merge' | 'replace'): Promise<string | null> =>
+    (await recognizeDocument(owner, document.id, { mode, effort: 'low' }, 'en', database.event)).document.expiresOn
+
+  assert.equal(await recognize('merge'), '2099-12-31')
+  assert.equal(isExpiryPending(database, document.id), false)
+
+  await updateDocument(owner, document.id, { expiresOn: '2027-01-22' }, database.event)
+  assert.equal(await recognize('merge'), '2099-12-31')
+
+  await updateDocument(owner, document.id, { expiresOn: '2100-01-01' }, database.event)
+  assert.equal(await recognize('merge'), '2100-01-01')
+  assert.equal(await recognize('replace'), '2099-12-31')
+})
+
+test('recognizeDocument without a date on the photos keeps the one the document has', async (context) => {
+  useFakeApi(context, recognizedReply({ title: '', fields: [], expiresOn: null }))
+  const database = await createDatabaseWithFriend()
+  const { document } = await createSharedDocument(database)
+  const upload = createUpload()
+  await addImage(owner, document.id, upload.query, upload.body, database.event)
+  waitForExpiryDate(database, document.id)
+  const recognize = async (mode: 'merge' | 'replace'): Promise<string | null> =>
+    (await recognizeDocument(owner, document.id, { mode, effort: 'low' }, 'en', database.event)).document.expiresOn
+
+  assert.equal(await recognize('merge'), null)
+  assert.equal(isExpiryPending(database, document.id), true)
+
+  await updateDocument(owner, document.id, { expiresOn: '2027-01-22' }, database.event)
+  assert.equal(await recognize('merge'), '2027-01-22')
+  assert.equal(await recognize('replace'), '2027-01-22')
 })
 
 test('recognizeDocument reads only the chosen images of the document', async (context) => {

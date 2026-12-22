@@ -320,6 +320,7 @@ export const todoDigestSettings = sqliteTable(
     lastSentDate: text('last_sent_date'),
     undatedMode: text('undated_mode', { enum: TODO_DIGEST_UNDATED_MODES }).notNull(),
     lastUndatedDate: text('last_undated_date'),
+    lastDocsDate: text('last_docs_date'),
   },
   t => [
     check('ck_todo_digest_time', sql`${t.digestTime} BETWEEN 0 AND 1439`),
@@ -369,6 +370,8 @@ export const docDocument = sqliteTable(
     folderId: text('folder_id').notNull().references(() => docFolder.id, { onDelete: 'cascade' }),
     title: text('title').notNull(),
     fields: text('fields', { mode: 'json' }).$type<DocField[]>().notNull(),
+    expiresOn: text('expires_on'),
+    isExpiryPending: integer('is_expiry_pending', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
   },

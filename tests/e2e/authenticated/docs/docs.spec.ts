@@ -3,7 +3,7 @@ import { BASE_URL } from '../../constants'
 import { cleanupUserData } from '../../helpers/auth'
 import { pressBrowserBack } from '../../helpers/back-navigation'
 import { acceptConfirmModal, cancelConfirmModal } from '../../helpers/confirmation'
-import { createDocumentThroughApi, createFolderThroughApi, createPngFile, uploadImageThroughApi } from '../../helpers/docs'
+import { createDocumentThroughApi, createFolderThroughApi, createPngFile, setExpiryDateThroughApi, uploadImageThroughApi } from '../../helpers/docs'
 import { readClipboardText } from '../../helpers/text'
 import { waitForHydration } from '../../helpers/wait-for-hydration'
 
@@ -134,7 +134,66 @@ test.describe('Docs', () => {
     await expect(page.getByTestId('docs-document-title')).toHaveText('Test document')
     await expect(page.getByTestId('docs-field-name')).toHaveText(['Test mode', 'Photos read'])
     await expect(page.getByTestId('docs-field-value').nth(1)).toHaveText('2')
+    await expect(page.getByTestId('docs-expiry-note')).toContainText('2099')
     await expect(page.getByTestId('docs-activity-status')).not.toBeVisible()
+  })
+
+  test('marks an expired document and its folder until the date is moved', async ({ page, request }) => {
+    const folder = await createFolderThroughApi(request, 'Andrew')
+    const document = await createDocumentThroughApi(request, folder.id, 'Passport')
+    await createDocumentThroughApi(request, folder.id, 'Insurance')
+    await setExpiryDateThroughApi(request, document.id, '2020-01-31')
+    await page.goto('/docs')
+    await waitForHydration(page)
+
+    await expect(page.getByTestId('docs-folder-card-expired')).toContainText('1')
+
+    await page.getByTestId('docs-folder-card-name').click()
+    await page.waitForURL(`/docs/${folder.id}`)
+    const cards = page.getByTestId('docs-document-card')
+    await expect(cards).toHaveCount(2)
+    await expect(cards.first()).toHaveClass(/border-error/)
+    await expect(cards.first().getByTestId('docs-expiry-note')).toContainText('2020')
+    await expect(cards.last()).not.toHaveClass(/border-error/)
+    await expect(cards.last().getByTestId('docs-expiry-note')).toHaveCount(0)
+
+    await page.getByTestId('docs-document-card-title').first().click()
+    await page.waitForURL(DOCUMENT_PAGE_URL)
+    await page.getByTestId('docs-document-edit-button').click()
+    await expect(page.getByTestId('docs-expiry-input')).toHaveValue('2020-01-31')
+    await page.getByTestId('docs-expiry-input').fill('2099-01-31')
+    await page.getByTestId('docs-document-save-button').click()
+    await expect(page.getByTestId('docs-expiry-note')).toContainText('2099')
+
+    await page.getByTestId('docs-back-to-folder').click()
+    await page.waitForURL(`/docs/${folder.id}`)
+    await expect(cards.first().getByTestId('docs-expiry-note')).toContainText('2099')
+    await expect(cards.first()).not.toHaveClass(/border-error/)
+
+    await page.getByTestId('docs-back-to-folders').click()
+    await page.waitForURL('/docs')
+    await expect(page.getByTestId('docs-folder-card-name')).toHaveText(['Andrew'])
+    await expect(page.getByTestId('docs-folder-card-expired')).toHaveCount(0)
+  })
+
+  test('refuses an expiry date out of range and clears it', async ({ page, request }) => {
+    const folder = await createFolderThroughApi(request, 'Andrew')
+    const document = await createDocumentThroughApi(request, folder.id, 'Passport')
+    await setExpiryDateThroughApi(request, document.id, '2099-01-31')
+    await page.goto(`/docs/${folder.id}/${document.id}`)
+    await waitForHydration(page)
+    await expect(page.getByTestId('docs-expiry-note')).toContainText('2099')
+
+    await page.getByTestId('docs-document-edit-button').click()
+    await page.getByTestId('docs-expiry-input').fill('1900-01-31')
+    await page.getByTestId('docs-document-save-button').click()
+    await expect(page.getByTestId('docs-expiry-error')).toBeVisible()
+
+    await page.getByTestId('docs-expiry-input').fill('')
+    await page.getByTestId('docs-document-save-button').click()
+
+    await expect(page.getByTestId('docs-document-title')).toHaveText('Passport')
+    await expect(page.getByTestId('docs-expiry-note')).toHaveCount(0)
   })
 
   test('adds photos without recognition and keeps the fields', async ({ page, request }) => {

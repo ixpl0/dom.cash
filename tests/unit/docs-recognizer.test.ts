@@ -1,116 +1,15 @@
 import assert from 'node:assert/strict'
-import { test, type TestContext } from 'node:test'
+import { test } from 'node:test'
 import { createError } from 'h3'
 import { isRecognitionAvailable, recognizeDocumentImages, type RecognitionImageReader } from '../../server/services/docs/recognizer'
 import { ERROR_KEYS } from '../../shared/utils/shared/error-keys'
-
-interface RecordedRequest {
-  method: string
-  path: string
-  search: string
-  headers: Headers
-  json?: Record<string, unknown>
-  form?: FormData
-}
-
-interface FakeApi {
-  getRequests: () => RecordedRequest[]
-}
-
-type MessageReply = () => Response
-
-const API_KEY = 'test-api-key'
-
-const jsonResponse = (body: unknown, status = 200, headers: Record<string, string> = {}): Response =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
-
-const messageResponse = (content: unknown[], stopReason: string): Response => jsonResponse({
-  id: 'msg_test',
-  type: 'message',
-  role: 'assistant',
-  model: 'claude-haiku-5-5',
-  content,
-  stop_reason: stopReason,
-  stop_sequence: null,
-  usage: { input_tokens: 1200, output_tokens: 300 },
-})
-
-const recognizedReply = (output: unknown): MessageReply => () =>
-  messageResponse([{ type: 'text', text: JSON.stringify(output) }], 'end_turn')
-
-const useFakeApi = (context: TestContext, reply: MessageReply): FakeApi => {
-  const previousFetch = globalThis.fetch
-  const previousApiKey = process.env.ANTHROPIC_API_KEY
-  let requests: RecordedRequest[] = []
-  let uploadedFileCount = 0
-
-  const fakeFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-    const request = new Request(input, init)
-    const url = new URL(request.url)
-
-    if (url.protocol === 'data:') {
-      return new Response('')
-    }
-
-    const isUpload = request.method === 'POST' && url.pathname === '/v1/files'
-    const isMessage = request.method === 'POST' && url.pathname === '/v1/messages'
-    const recorded: RecordedRequest = {
-      method: request.method,
-      path: url.pathname,
-      search: url.search,
-      headers: request.headers,
-      ...(isUpload ? { form: await request.formData() } : {}),
-      ...(isMessage ? { json: await request.json() } : {}),
-    }
-    requests = [...requests, recorded]
-
-    if (isUpload) {
-      uploadedFileCount += 1
-      return jsonResponse({
-        id: `file_${uploadedFileCount}`,
-        type: 'file',
-        filename: `photo-${uploadedFileCount}.jpg`,
-        mime_type: 'image/jpeg',
-        size_bytes: 3,
-        created_at: '2026-09-28T10:00:00Z',
-        downloadable: false,
-      })
-    }
-
-    if (request.method === 'DELETE') {
-      return jsonResponse({ id: url.pathname.split('/').at(-1), type: 'file_deleted' })
-    }
-
-    return reply()
-  }
-
-  globalThis.fetch = fakeFetch as typeof fetch
-  process.env.ANTHROPIC_API_KEY = API_KEY
-
-  context.after(() => {
-    globalThis.fetch = previousFetch
-    if (previousApiKey === undefined) {
-      delete process.env.ANTHROPIC_API_KEY
-    }
-    else {
-      process.env.ANTHROPIC_API_KEY = previousApiKey
-    }
-  })
-
-  return { getRequests: () => requests }
-}
+import { API_KEY, errorResponse, messageResponse, readMessageRequest, recognizedReply, setApiKey, useFakeApi } from './helpers/anthropic'
 
 const createImageReaders = (onRead: (index: number) => void = () => undefined): RecognitionImageReader[] =>
   [0, 1].map(index => async () => {
     onRead(index)
     return new Blob([Uint8Array.from([0xFF, 0xD8, 0xFF])], { type: 'image/jpeg' })
   })
-
-const readMessageRequest = (api: FakeApi): RecordedRequest => {
-  const messageRequest = api.getRequests().find(request => request.path === '/v1/messages')
-  assert.ok(messageRequest)
-  return messageRequest
-}
 
 test('recognizeDocumentImages uploads the photos, asks Claude Haiku 5.5 for the fields with the chosen effort and deletes the photos', async (context) => {
   const output = {
@@ -119,6 +18,7 @@ test('recognizeDocumentImages uploads the photos, asks Claude Haiku 5.5 for the 
       { existingNumber: null, name: 'Серия и номер', value: '45 12 345678' },
       { existingNumber: 1, name: '', value: '' },
     ],
+    expiresOn: '2027-01-22',
   }
   const api = useFakeApi(context, recognizedReply(output))
   let uploadsBeforeEachRead: number[] = []
@@ -169,8 +69,8 @@ test('recognizeDocumentImages uploads the photos, asks Claude Haiku 5.5 for the 
   const outputConfig = body.output_config as { effort: string, format: { type: string, schema: { properties: Record<string, unknown>, required: string[] } } }
   assert.equal(outputConfig.effort, 'xhigh')
   assert.equal(outputConfig.format.type, 'json_schema')
-  assert.deepEqual(Object.keys(outputConfig.format.schema.properties), ['title', 'fields'])
-  assert.deepEqual(outputConfig.format.schema.required, ['title', 'fields'])
+  assert.deepEqual(Object.keys(outputConfig.format.schema.properties), ['title', 'fields', 'expiresOn'])
+  assert.deepEqual(outputConfig.format.schema.required, ['title', 'fields', 'expiresOn'])
 
   const messages = body.messages as Array<{ role: string, content: Array<Record<string, unknown>> }>
   assert.equal(messages.length, 1)
@@ -181,10 +81,11 @@ test('recognizeDocumentImages uploads the photos, asks Claude Haiku 5.5 for the 
   ])
   assert.match(String(messages[0]?.content[2]?.text), /1\. Фамилия: Иванов/)
   assert.match(String(body.system), /Write field names in Russian/)
+  assert.match(String(body.system), /In "expiresOn", give the last day the document is valid/)
 })
 
 test('recognizeDocumentImages says there are no fields yet when the document is empty', async (context) => {
-  const api = useFakeApi(context, recognizedReply({ title: '', fields: [] }))
+  const api = useFakeApi(context, recognizedReply({ title: '', fields: [], expiresOn: null }))
 
   await recognizeDocumentImages({ imageReaders: createImageReaders().slice(0, 1), existingFields: [], language: 'en', effort: 'low' })
 
@@ -204,7 +105,7 @@ test('recognizeDocumentImages reports a refusal and still deletes the photos', a
 })
 
 test('recognizeDocumentImages reports an answer that does not match the schema as a failure', async (context) => {
-  useFakeApi(context, recognizedReply({ title: 'Passport', fields: 'none' }))
+  useFakeApi(context, recognizedReply({ title: 'Passport', fields: 'none', expiresOn: null }))
 
   await assert.rejects(recognizeDocumentImages({ imageReaders: createImageReaders(), existingFields: [], language: 'en', effort: 'low' }), {
     statusCode: 502,
@@ -222,7 +123,7 @@ test('recognizeDocumentImages reports a cut off answer as a failure', async (con
 })
 
 test('recognizeDocumentImages deletes the photos it uploaded when it cannot read the next one', async (context) => {
-  const api = useFakeApi(context, recognizedReply({ title: '', fields: [] }))
+  const api = useFakeApi(context, recognizedReply({ title: '', fields: [], expiresOn: null }))
   const [firstReader] = createImageReaders()
   assert.ok(firstReader)
   const missingImageReader: RecognitionImageReader = async () => {
@@ -248,11 +149,7 @@ const apiErrorCases = [
 
 apiErrorCases.forEach(({ name, status, type, expected }) => {
   test(`recognizeDocumentImages turns ${name} into ${expected.message}`, async (context) => {
-    const api = useFakeApi(context, () => jsonResponse(
-      { type: 'error', error: { type, message: 'Request failed' } },
-      status,
-      { 'x-should-retry': 'false' },
-    ))
+    const api = useFakeApi(context, () => errorResponse(type, status))
 
     await assert.rejects(recognizeDocumentImages({ imageReaders: createImageReaders(), existingFields: [], language: 'en', effort: 'low' }), expected)
     assert.equal(api.getRequests().filter(request => request.method === 'DELETE').length, 2)
@@ -260,18 +157,8 @@ apiErrorCases.forEach(({ name, status, type, expected }) => {
 })
 
 test('isRecognitionAvailable depends on the API key outside test mode', (context) => {
-  const previousApiKey = process.env.ANTHROPIC_API_KEY
-  context.after(() => {
-    if (previousApiKey === undefined) {
-      delete process.env.ANTHROPIC_API_KEY
-    }
-    else {
-      process.env.ANTHROPIC_API_KEY = previousApiKey
-    }
-  })
-
-  process.env.ANTHROPIC_API_KEY = ' '
+  setApiKey(context, ' ')
   assert.equal(isRecognitionAvailable(), false)
-  process.env.ANTHROPIC_API_KEY = API_KEY
+  setApiKey(context, API_KEY)
   assert.equal(isRecognitionAvailable(), true)
 })

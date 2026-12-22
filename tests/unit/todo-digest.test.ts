@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildTestPushMessage, buildTodoDigestMessage, isTodoDigestDue, isUndatedReminderDue, shortenTodoContent, shouldRemindOverdue, type DigestTodo } from '../../server/utils/todo-digest'
+import { shortenPushLine } from '../../server/utils/push-texts'
+import { buildTestPushMessage, buildTodoDigestMessage, isTodoDigestDue, isUndatedReminderDue, shouldRemindOverdue, type DigestTodo } from '../../server/utils/todo-digest'
 import { pushDeviceSchema, todoDigestSettingsSchema } from '../../shared/schemas/push'
 import type { TodoDigestOverdueMode } from '../../shared/types/push'
 import { getDaysBetweenPlainDates, getWeekStartPlainDate } from '../../shared/utils/shared/dates'
@@ -194,11 +195,11 @@ test('buildTodoDigestMessage puts tasks without a date after the dated ones', ()
   assert.equal(withQuietOverdue?.body, 'Task undated-0 · no date\nand 1 more overdue')
 })
 
-test('shortenTodoContent keeps the first line and cuts long text without breaking characters', () => {
-  assert.equal(shortenTodoContent('  Buy milk\nand bread  '), 'Buy milk')
-  assert.equal(shortenTodoContent('a'.repeat(60)), 'a'.repeat(60))
-  assert.equal(shortenTodoContent(`${'a'.repeat(58)} b long tail`), `${'a'.repeat(58)}…`)
-  assert.equal(shortenTodoContent('🙂'.repeat(61)), `${'🙂'.repeat(59)}…`)
+test('shortenPushLine keeps the first line and cuts long text without breaking characters', () => {
+  assert.equal(shortenPushLine('  Buy milk\nand bread  '), 'Buy milk')
+  assert.equal(shortenPushLine('a'.repeat(60)), 'a'.repeat(60))
+  assert.equal(shortenPushLine(`${'a'.repeat(58)} b long tail`), `${'a'.repeat(58)}…`)
+  assert.equal(shortenPushLine('🙂'.repeat(61)), `${'🙂'.repeat(59)}…`)
 })
 
 test('buildTestPushMessage speaks the user language', () => {

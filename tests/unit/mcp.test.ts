@@ -679,7 +679,7 @@ const createDocs = async (): Promise<TestDatabase> => {
   ])
   await db.insert(docFolderShare).values({ id: 'car-share', folderId: 'car', sharedWithId: owner.id, createdAt: createdAt(2) })
   await db.insert(docDocument).values([
-    { id: 'passport', folderId: 'masha', title: 'Паспорт', fields: [{ name: 'Номер', value: '4510 123456' }, { name: 'Выдан', value: '2020-01-01' }], createdAt: createdAt(4), updatedAt: createdAt(4) },
+    { id: 'passport', folderId: 'masha', title: 'Паспорт', fields: [{ name: 'Номер', value: '4510 123456' }, { name: 'Выдан', value: '2020-01-01' }], expiresOn: '2030-01-01', createdAt: createdAt(4), updatedAt: createdAt(4) },
     { id: 'policy', folderId: 'masha', title: 'Полис ОМС', fields: [{ name: 'Номер', value: '777' }], createdAt: createdAt(5), updatedAt: createdAt(5) },
     { id: 'registration', folderId: 'car', title: 'СТС', fields: [{ name: 'VIN', value: 'XTA123' }], createdAt: createdAt(6), updatedAt: createdAt(6) },
     { id: 'hidden-passport', folderId: 'hidden', title: 'Паспорт', fields: [{ name: 'Номер', value: '0000' }], createdAt: createdAt(7), updatedAt: createdAt(7) },
@@ -703,12 +703,12 @@ test('search_documents gives the visible documents that contain every word with 
 
   assert.deepEqual(await readToolData(database, owner, 'search_documents', { query: 'паспорт' }), {
     count: 1,
-    documents: [{ folder: 'Маша', title: 'Паспорт', fields: ['Номер: 4510 123456', 'Выдан: 2020-01-01'] }],
+    documents: [{ folder: 'Маша', title: 'Паспорт', validUntil: '2030-01-01', fields: ['Номер: 4510 123456', 'Выдан: 2020-01-01'] }],
   })
   assert.deepEqual(await readToolData(database, owner, 'search_documents', { query: 'маш номер' }), {
     count: 2,
     documents: [
-      { folder: 'Маша', title: 'Паспорт', fields: ['Номер: 4510 123456', 'Выдан: 2020-01-01'] },
+      { folder: 'Маша', title: 'Паспорт', validUntil: '2030-01-01', fields: ['Номер: 4510 123456', 'Выдан: 2020-01-01'] },
       { folder: 'Маша', title: 'Полис ОМС', fields: ['Номер: 777'] },
     ],
   })

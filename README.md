@@ -79,7 +79,7 @@ pnpm run test:e2e:headed
 - **Публичные страницы** - главная, авторизация, восстановление пароля, переключение темы и языка
 - **Страница бюджета** - CRUD операции, модальные окна (entry, share, shared budgets, confirmation), импорт/экспорт
 - **Страница задач (Todo)** - создание, редактирование, удаление задач
-- **Раздел «Доки»** - папки, документы, поля, загрузка фото, просмотр, распознавание, копирование
+- **Раздел «Доки»** - папки, документы, поля, загрузка фото, просмотр, распознавание, копирование, срок действия и напоминания о нём
 - **Общие компоненты** - header, выход из системы
 
 ### Frontend Architecture Principles
@@ -185,8 +185,8 @@ All users have an `emailVerified` field, so verification can be required later f
 The key of the Claude API that reads fields from photos in the docs section. Create it in the Claude Console (platform.claude.com, Settings → API keys). API usage is billed there, separately from a claude.ai subscription; one document costs a few cents.
 
 - **Unset**: recognition is off, the interface hides it and says it is not set up. Photos and fields still work.
-- **Set**: `server/services/docs/recognizer.ts` uploads the previews of the photos to the Files API (they expire after an hour and are deleted right after the answer) and asks `claude-haiku-5-5` for the fields with the effort chosen in the interface (`low` by default).
-- **Test mode without a key** (`nuxt dev` and the e2e build): a fake recognizer returns the fields "Test mode" and "Photos read", so the whole flow can be checked without the API.
+- **Set**: `server/services/docs/recognizer.ts` uploads the previews of the photos to the Files API (they expire after an hour and are deleted right after the answer) and asks `claude-haiku-5-5` for the fields and the expiry date with the effort chosen in the interface (`low` by default).
+- **Test mode without a key** (`nuxt dev` and the e2e build): a fake recognizer returns the fields "Test mode" and "Photos read" and an expiry date in 2099, so the whole flow can be checked without the API.
 
 #### Google OAuth
 
